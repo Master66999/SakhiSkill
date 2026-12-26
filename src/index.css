@@ -1,0 +1,170 @@
+@import "tailwindcss";
+
+@theme {
+  --breakpoint-desk: 56.25rem;
+  --color-violet: #5B2EE5;
+  --color-ink: #17123A;
+  --color-yellow: #FFD23F;
+  --color-pink: #FF5C8A;
+  --color-green: #22C58B;
+  --color-sky: #BDEBFF;
+  --color-surface: #FFFFFF;
+  --color-muted: #4C4773;
+  --font-sans: "Baloo 2", "Baloo Da 2", "Baloo Thambi 2", "Baloo Tammudu 2", "Baloo Bhai 2", "Baloo Bhaina 2", "Baloo Chettan 2", "Baloo Tamma 2", "Baloo Paaji 2", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background-color: var(--color-violet);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+}
+
+code,
+pre {
+  font-family: var(--font-mono);
+}
+
+@layer components {
+  /* Tactile card & button primitives: 3px #17123A border + solid bottom shadow */
+  .tactile-card {
+    background-color: var(--color-surface);
+    border: 3px solid var(--color-ink);
+    border-radius: 24px;
+    box-shadow: 0 5px 0 var(--color-ink);
+  }
+
+  .tactile-card-lg {
+    border: 3px solid var(--color-ink);
+    border-radius: 28px;
+    box-shadow: 0 6px 0 var(--color-ink);
+  }
+
+  .tactile-btn {
+    border: 3px solid var(--color-ink);
+    border-radius: 18px;
+    box-shadow: 0 4px 0 var(--color-ink);
+    transition: transform 110ms ease, box-shadow 110ms ease, background-color 110ms ease;
+  }
+
+  .tactile-btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 5px 0 var(--color-ink);
+  }
+
+  .tactile-btn:active:not(:disabled) {
+    transform: translateY(3px);
+    box-shadow: 0 1px 0 var(--color-ink);
+  }
+
+  .tactile-btn:disabled {
+    opacity: 0.58;
+    cursor: not-allowed;
+  }
+
+  .tactile-btn-yellow:disabled {
+    opacity: 1;
+    background-color: color-mix(in srgb, var(--color-yellow) 65%, #FFFFFF);
+    color: rgba(23, 18, 58, 0.72);
+    box-shadow: 0 3px 0 var(--color-ink);
+    cursor: not-allowed;
+  }
+
+  .tactile-circle {
+    border: 3px solid var(--color-ink);
+    border-radius: 9999px;
+    box-shadow: 0 5px 0 var(--color-ink);
+    transition: transform 110ms ease, box-shadow 110ms ease;
+  }
+
+  .tactile-circle:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 0 var(--color-ink);
+  }
+
+  .tactile-circle:active:not(:disabled) {
+    transform: translateY(4px);
+    box-shadow: 0 1px 0 var(--color-ink);
+  }
+
+  .tactile-circle:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  .tactile-input {
+    background-color: var(--color-surface);
+    border: 3px solid var(--color-ink);
+    border-radius: 18px;
+    box-shadow: 0 4px 0 var(--color-ink);
+  }
+
+  /* Speech bubble tail for Home script tags */
+  .script-bubble {
+    position: relative;
+    border: 3px solid var(--color-ink);
+    border-radius: 18px;
+    box-shadow: 0 4px 0 var(--color-ink);
+    transition: transform 120ms ease, box-shadow 120ms ease;
+  }
+
+  .script-bubble::after {
+    content: "";
+    position: absolute;
+    bottom: -9px;
+    left: 16px;
+    width: 12px;
+    height: 12px;
+    background: inherit;
+    border-right: 3px solid var(--color-ink);
+    border-bottom: 3px solid var(--color-ink);
+    transform: rotate(45deg);
+  }
+
+  .script-bubble:active {
+    transform: translateY(3px);
+    box-shadow: 0 1px 0 var(--color-ink);
+  }
+}
+
+/* Accessible visible keyboard focus */
+:focus-visible {
+  outline: 3px solid var(--color-yellow);
+  outline-offset: 3px;
+}
+
+.focus-ink:focus-visible {
+  outline: 3px solid var(--color-violet);
+  outline-offset: 2px;
+}
+
+@keyframes mic-listening {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.06);
+  }
+}
+
+.mic-listening {
+  animation: mic-listening 1.1s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tactile-btn,
+  .tactile-circle,
+  .script-bubble,
+  .mic-listening {
+    transition: none !important;
+    animation: none !important;
+  }
+}

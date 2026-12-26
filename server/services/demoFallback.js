@@ -1,0 +1,197 @@
+import { getLanguageMeta } from '../config.js';
+
+/**
+ * Clearly labelled Demo Mode generators used ONLY when SARVAM_API_KEY is not configured.
+ * Every response sets `isDemo: true` so the UI displays a transparent Demo Mode notice.
+ */
+
+export function buildDemoCourse({ skill, level, goal, dailyMinutes, language }) {
+  const lang = getLanguageMeta(language);
+  const cleanSkill = skill.trim();
+  const isHindi = lang.code === 'hi-IN';
+
+  return {
+    isDemo: true,
+    title: `${cleanSkill} Mastery Path`,
+    subtitle: isHindi
+      ? `${level} स्तर से व्यावहारिक ${cleanSkill} सीखने की योजना (${dailyMinutes} मिनट/दिन)`
+      : `A structured ${level.toLowerCase()} roadmap tailored to ${goal} (${dailyMinutes} min/day)`,
+    estimatedWeeks: 3,
+    modules: [
+      {
+        title: `Module 1: Core Foundations of ${cleanSkill}`,
+        milestone: `Build your first mental model and solve core ${cleanSkill} basics`,
+        lessons: [
+          {
+            title: `How ${cleanSkill} Works in Practice`,
+            summary: `Core building blocks, syntax/terminology, and why ${cleanSkill} matters for ${goal}.`,
+            durationMinutes: Math.min(dailyMinutes, 20),
+          },
+          {
+            title: `Hands-On Building Blocks`,
+            summary: `Apply foundational patterns with small, verifiable examples.`,
+            durationMinutes: Math.min(dailyMinutes, 25),
+          },
+        ],
+      },
+      {
+        title: `Module 2: Real-World Problem Solving`,
+        milestone: `Solve realistic tasks and debug common mistakes independently`,
+        lessons: [
+          {
+            title: `Working Through a Real Case Study`,
+            summary: `Step-by-step breakdown of an industry-style ${cleanSkill} task.`,
+            durationMinutes: Math.min(dailyMinutes, 25),
+          },
+          {
+            title: `Patterns, Edge Cases & Best Practices`,
+            summary: `Avoid beginner traps and write clean, reliable solutions.`,
+            durationMinutes: Math.min(dailyMinutes, 25),
+          },
+        ],
+      },
+      {
+        title: `Module 3: Mini Capstone & Review`,
+        milestone: `Complete a portfolio-ready mini project aligned with "${goal}"`,
+        lessons: [
+          {
+            title: `Guided Mini Project: ${cleanSkill} in Action`,
+            summary: `Combine everything learned into a practical deliverable.`,
+            durationMinutes: Math.min(dailyMinutes, 30),
+          },
+        ],
+      },
+    ],
+  };
+}
+
+export function buildDemoLesson({ course, lesson, language }) {
+  const lang = getLanguageMeta(language);
+  const skill = course.skill;
+  const isHindi = lang.code === 'hi-IN';
+
+  return {
+    isDemo: true,
+    objectives: isHindi
+      ? [
+          `${lesson.title} की मूल अवधारणा को सरल शब्दों में समझना`,
+          `${skill} में एक व्यावहारिक उदाहरण को लागू करना`,
+          `अभ्यास प्रश्न और त्वरित क्विज़ हल करना`,
+        ]
+      : [
+          `Understand the core intuition behind ${lesson.title}`,
+          `Apply ${skill} concepts through a realistic worked example`,
+          `Verify mastery with a hands-on exercise and quick knowledge check`,
+        ],
+    explanation: isHindi
+      ? `[Demo Mode — लाइव Sarvam LLM के लिए .env में SARVAM_API_KEY जोड़ें]\n\n${lesson.title} (${course.level} स्तर) में हम सीखते हैं कि ${skill} वास्तविक समस्याओं को कैसे हल करता है। किसी भी जटिल नियम को रटने के बजाय, छोटे चरणों में काम करके तुरंत परिणाम देखना सबसे तेज़ तरीका है।\n\nजब आप ${course.goal} के लिए ${skill} का उपयोग करते हैं, तो स्पष्ट इनपुट, सही तर्क और छोटे परीक्षण आपको आत्मविश्वास देते हैं।`
+      : `[Demo Mode — Add SARVAM_API_KEY in .env for live Sarvam-105B generation]\n\nIn "${lesson.title}", we focus on building practical fluency in ${skill} at a ${course.level} level. Instead of memorizing abstract theory, great practitioners break a problem into small, testable steps.\n\nKeep your learning goal ("${course.goal}") in mind: every concept here maps directly to how teams use ${skill} in real projects. Read the example below carefully, then test yourself in the hands-on exercise.`,
+    examples: [
+      {
+        title: `Practical Example: Applying ${lesson.title}`,
+        description: `Notice how each step transforms the input cleanly and stays easy to verify.`,
+        code:
+          skill.toLowerCase().includes('sql')
+            ? `SELECT learner_name, COUNT(*) AS lessons_done\nFROM progress\nWHERE status = 'completed'\nGROUP BY learner_name\nORDER BY lessons_done DESC;`
+            : skill.toLowerCase().includes('python')
+              ? `def calculate_streak(days_completed):\n    streak = 0\n    for done in reversed(days_completed):\n        if not done:\n            break\n        streak += 1\n    return streak\n\nprint(calculate_streak([True, False, True, True]))  # 2`
+              : `Step 1: Define the goal clearly -> "${course.goal}"\nStep 2: Break into 1 small verifiable action\nStep 3: Test with sample input and inspect the result`,
+      },
+    ],
+    keyTakeaways: [
+      `Start with a clear small input and verify output early.`,
+      `Connect every ${skill} rule to a concrete real-world use case.`,
+      `Practice daily for ${course.dailyMinutes} minutes to lock in recall.`,
+    ],
+    exercise: {
+      prompt: `In your own words (or short snippet), explain how you would apply "${lesson.title}" in ${skill} to make progress toward "${course.goal}".`,
+      hint: `Mention the input, the core step/rule, and how you would check that the result is right.`,
+    },
+    knowledgeCheck: [
+      {
+        question: `What is the most effective way to master "${lesson.title}" in ${skill}?`,
+        options: [
+          'Memorize definitions without testing examples',
+          'Break the task into small steps and verify each output',
+          'Skip exercises and jump straight to advanced topics',
+          'Avoid checking edge cases',
+        ],
+        correctIndex: 1,
+        explanation:
+          'Breaking problems into small verifiable steps builds real intuition and catches errors early.',
+      },
+      {
+        question: `When practicing ${skill} for ${course.dailyMinutes} minutes daily, what helps retention most?`,
+        options: [
+          'Passive reading only',
+          'Combining a concise concept with an active exercise',
+          'Changing topics every 2 minutes',
+          'Skipping knowledge checks',
+        ],
+        correctIndex: 1,
+        explanation:
+          'Active recall through hands-on exercises reinforces concepts far better than passive reading.',
+      },
+    ],
+  };
+}
+
+export function buildDemoTutorReply({ message, course, lesson, language }) {
+  const lang = getLanguageMeta(language);
+  const skill = course?.skill || 'this skill';
+  return {
+    isDemo: true,
+    reply:
+      lang.code === 'hi-IN'
+        ? `[Demo Mode] आपने पूछा: "${message}"।\n\n${skill} (${lesson?.title || 'वर्तमान पाठ'}) के संदर्भ में सरल नियम यह है: पहले छोटे उदाहरण से शुरुआत करें, फिर धीरे-धीरे वास्तविक डेटा पर लागू करें। लाइव Sarvam 105B ट्यूटर उत्तर के लिए कृपया .env में SARVAM_API_KEY जोड़ें।`
+        : `[Demo Mode — Add SARVAM_API_KEY in .env for live Sarvam-105B-Conversations]\n\nGreat question about "${message}"! In the context of ${skill}${lesson ? ` (${lesson.title})` : ''}, think of it as a 3-step loop: (1) identify what input you have, (2) apply one clean rule or transformation, and (3) test with a tiny example before scaling up. Want to try writing a quick example together?`,
+    model: 'demo-mode',
+  };
+}
+
+export function buildDemoQuiz({ course, lessons, language }) {
+  const skill = course.skill;
+  const topicNames = lessons.map((l) => l.title).slice(0, 3).join(', ') || skill;
+  return {
+    isDemo: true,
+    title: `${skill} Checkpoint Quiz (${language})`,
+    questions: [
+      {
+        question: `Which habit accelerates practical learning across ${topicNames}?`,
+        options: [
+          'Reading passively without writing or testing examples',
+          'Applying each concept immediately in a small exercise',
+          'Waiting until the end of the month to practice',
+          'Ignoring feedback on incorrect answers',
+        ],
+        correctIndex: 1,
+        explanation:
+          'Immediate application turns abstract concepts into durable skill memory.',
+      },
+      {
+        question: `When stuck on a ${course.level}-level ${skill} problem, what is the best first debugging step?`,
+        options: [
+          'Delete everything and start over blindly',
+          'Simplify to the smallest failing input and inspect assumptions',
+          'Assume the tool is broken',
+          'Skip the problem permanently',
+        ],
+        correctIndex: 1,
+        explanation:
+          'Isolating the smallest failing case quickly reveals whether the issue is input, logic, or syntax.',
+      },
+      {
+        question: `How does setting a ${course.dailyMinutes}-minute daily goal help with "${course.goal}"?`,
+        options: [
+          'It creates consistent momentum and compounding retention',
+          'It replaces the need for hands-on practice',
+          'It guarantees zero mistakes',
+          'It eliminates the need to review fundamentals',
+        ],
+        correctIndex: 0,
+        explanation:
+          'Short, consistent daily sessions build compounding fluency without burnout.',
+      },
+    ],
+  };
+}
