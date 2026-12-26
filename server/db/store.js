@@ -5,6 +5,32 @@ import { DatabaseSync } from 'node:sqlite';
 import { config } from '../config.js';
 import * as sbStore from './supabaseStore.js';
 
+let supabaseDisabledReason = null;
+
+async function trySupabase(sbCall, sqliteFallback) {
+  if (sbStore.isSupabaseConfigured() && !supabaseDisabledReason) {
+    try {
+      return await sbCall();
+    } catch (err) {
+      const msg = String(err?.message || '');
+      if (
+        err?.name === 'TimeoutError' ||
+        err?.name === 'AbortError' ||
+        msg.includes('fetch failed') ||
+        msg.includes('Invalid API key') ||
+        msg.includes('ENOTFOUND') ||
+        msg.includes('timed out')
+      ) {
+        supabaseDisabledReason = msg;
+        console.warn(`[Store] Supabase unavailable (${msg}); falling back to local SQLite.`);
+      } else {
+        throw err;
+      }
+    }
+  }
+  return sqliteFallback();
+}
+
 fs.mkdirSync(config.dataDir, { recursive: true });
 const dbPath = path.join(config.dataDir, 'skillsaathi.db');
 const db = new DatabaseSync(dbPath);
@@ -168,9 +194,9 @@ export async function createCourse(
   sessionId,
   payload
 ) {
-  if (sbStore.isSupabaseConfigured()) {
-    return sbStore.createCourse(sessionId, payload);
-  }
+  return trySupabase(
+    () => sbStore.createCourse(sessionId, payload),
+    () => {
   const { skill, title, subtitle, level, goal, dailyMinutes, language, estimatedWeeks, modules, isDemo } = payload;
   const id = uid('course');
   const normalizedModules = normalizeModules(id, modules);
@@ -196,12 +222,14 @@ export async function createCourse(
   );
 
   return getCourseById(sessionId, id);
+    }
+  );
 }
 
 export async function getCourseById(sessionId, courseId) {
-  if (sbStore.isSupabaseConfigured()) {
-    return sbStore.getCourseById(sessionId, courseId);
-  }
+  return trySupabase(
+    () => sbStore.getCourseById(sessionId, courseId),
+    () => {
   const row = db
     .prepare(`SELECT * FROM courses WHERE id = ? AND session_id = ?`)
     .get(courseId, sessionId);
@@ -220,12 +248,14 @@ export async function getCourseById(sessionId, courseId) {
     isDemo: Boolean(row.is_demo),
     createdAt: row.created_at,
   };
+    }
+  );
 }
 
 export async function deleteCourse(sessionId, courseId) {
-  if (sbStore.isSupabaseConfigured()) {
-    return sbStore.deleteCourse(sessionId, courseId);
-  }
+  return trySupabase(
+    () => sbStore.deleteCourse(sessionId, courseId),
+    async () => {
   const existing = await getCourseById(sessionId, courseId);
   if (!existing) return false;
 
@@ -235,6 +265,8 @@ export async function deleteCourse(sessionId, courseId) {
   db.prepare(`DELETE FROM tutor_messages WHERE course_id = ? AND session_id = ?`).run(courseId, sessionId);
   const res = db.prepare(`DELETE FROM courses WHERE id = ? AND session_id = ?`).run(courseId, sessionId);
   return res.changes > 0;
+    }
+  );
 }
 
 export function findLessonInCourse(course, lessonId) {
@@ -246,31 +278,35 @@ export function findLessonInCourse(course, lessonId) {
 }
 
 export async function getLessonContent(sessionId, lessonId) {
-  if (sbStore.isSupabaseConfigured()) {
-    return sbStore.getLessonContent(sessionId, lessonId);
-  }
+  return trySupabase(
+    () => sbStore.getLessonContent(sessionId, lessonId),
+    () => {
   const row = db
     .prepare(`SELECT content_json FROM lesson_contents WHERE lesson_id = ? AND session_id = ?`)
     .get(lessonId, sessionId);
   return row ? JSON.parse(row.content_json) : null;
+    }
+  );
 }
 
 export async function saveLessonContent(sessionId, courseId, lessonId, content) {
-  if (sbStore.isSupabaseConfigured()) {
-    return sbStore.saveLessonContent(sessionId, courseId, lessonId, content);
-  }
+  return trySupabase(
+    () => sbStore.saveLessonContent(sessionId, courseId, lessonId, content),
+    () => {
   db.prepare(
     `INSERT INTO lesson_contents (lesson_id, session_id, course_id, content_json, updated_at)
      VALUES (?, ?, ?, ?, ?)
      ON CONFLICT(lesson_id) DO UPDATE SET content_json = excluded.content_json, updated_at = excluded.updated_at
      WHERE lesson_contents.session_id = excluded.session_id`
   ).run(lessonId, sessionId, courseId, JSON.stringify(content), new Date().toISOString());
+    }
+  );
 }
 
 export async function recordDailyActivity(sessionId, payload) {
-  if (sbStore.isSupabaseConfigured()) {
-    return sbStore.recordDailyActivity(sessionId, payload);
-  }
+  return trySupabase(
+    () => sbStore.recordDailyActivity(sessionId, payload),
+    () => {
   const { minutes = 0, lessonsCompleted = 0, quizzesTaken = 0 } = payload;
   const today = todayIsoDate();
   db.prepare(
@@ -281,12 +317,14 @@ export async function recordDailyActivity(sessionId, payload) {
        lessons_completed = daily_logs.lessons_completed + excluded.lessons_completed,
        quizzes_taken = daily_logs.quizzes_taken + excluded.quizzes_taken`
   ).run(sessionId, today, minutes, lessonsCompleted, quizzesTaken);
+    }
+  );
 }
 
 export async function markLessonComplete(sessionId, courseId, lessonId, durationMinutes = 15, knowledgeScore = null) {
-  if (sbStore.isSupabaseConfigured()) {
-    return sbStore.markLessonComplete(sessionId, courseId, lessonId, durationMinutes, knowledgeScore);
-  }
+  return trySupabase(
+    () => sbStore.markLessonComplete(sessionId, courseId, lessonId, durationMinutes, knowledgeScore),
+    async () => {
   const existing = db
     .prepare(`SELECT completed FROM lesson_progress WHERE lesson_id = ? AND session_id = ?`)
     .get(lessonId, sessionId);
@@ -307,12 +345,14 @@ export async function markLessonComplete(sessionId, courseId, lessonId, duration
   if (!alreadyDone) {
     await recordDailyActivity(sessionId, { minutes: durationMinutes, lessonsCompleted: 1 });
   }
+    }
+  );
 }
 
 export async function updateSpacedRepetition(sessionId, courseId, lessonId, quality) {
-  if (sbStore.isSupabaseConfigured()) {
-    return sbStore.updateSpacedRepetition(sessionId, courseId, lessonId, quality);
-  }
+  return trySupabase(
+    () => sbStore.updateSpacedRepetition(sessionId, courseId, lessonId, quality),
+    () => {
   const existing = db
     .prepare(`SELECT ease_factor, interval_days, completed_at FROM lesson_progress WHERE lesson_id = ? AND session_id = ?`)
     .get(lessonId, sessionId);
@@ -338,24 +378,28 @@ export async function updateSpacedRepetition(sessionId, courseId, lessonId, qual
   ).run(lessonId, sessionId, courseId, existing?.completed_at || new Date().toISOString(), Number(ease.toFixed(2)), interval, nextReviewAt);
 
   return { easeFactor: Number(ease.toFixed(2)), intervalDays: interval, nextReviewAt };
+    }
+  );
 }
 
 export async function saveLessonFeedback(sessionId, { courseId, lessonId, rating, note = '' }) {
-  if (sbStore.isSupabaseConfigured()) {
-    return sbStore.saveLessonFeedback(sessionId, { courseId, lessonId, rating, note });
-  }
+  return trySupabase(
+    () => sbStore.saveLessonFeedback(sessionId, { courseId, lessonId, rating, note }),
+    () => {
   const id = uid('fb');
   db.prepare(
     `INSERT INTO lesson_feedback (id, session_id, course_id, lesson_id, rating, note, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)`
   ).run(id, sessionId, courseId, lessonId, rating, String(note || '').slice(0, 500), new Date().toISOString());
   return { id, courseId, lessonId, rating };
+    }
+  );
 }
 
 export async function saveExerciseFeedback(sessionId, courseId, lessonId, submission, feedback) {
-  if (sbStore.isSupabaseConfigured()) {
-    return sbStore.saveExerciseFeedback(sessionId, courseId, lessonId, submission, feedback);
-  }
+  return trySupabase(
+    () => sbStore.saveExerciseFeedback(sessionId, courseId, lessonId, submission, feedback),
+    () => {
   db.prepare(
     `INSERT INTO lesson_progress (lesson_id, session_id, course_id, completed, exercise_submission, exercise_feedback)
      VALUES (?, ?, ?, 0, ?, ?)
@@ -364,15 +408,17 @@ export async function saveExerciseFeedback(sessionId, courseId, lessonId, submis
        exercise_feedback = excluded.exercise_feedback
      WHERE lesson_progress.session_id = excluded.session_id`
   ).run(lessonId, sessionId, courseId, submission, feedback);
+    }
+  );
 }
 
 export async function saveQuizAttempt(
   sessionId,
   payload
 ) {
-  if (sbStore.isSupabaseConfigured()) {
-    return sbStore.saveQuizAttempt(sessionId, payload);
-  }
+  return trySupabase(
+    () => sbStore.saveQuizAttempt(sessionId, payload),
+    async () => {
   const { courseId, title, questions, answers, score, total, percentage, language } = payload;
   const id = uid('quiz');
   const createdAt = new Date().toISOString();
@@ -395,15 +441,17 @@ export async function saveQuizAttempt(
 
   await recordDailyActivity(sessionId, { minutes: 5, quizzesTaken: 1 });
   return { id, courseId, title, questions, answers, score, total, percentage, language, createdAt };
+    }
+  );
 }
 
 export async function addTutorMessage(
   sessionId,
   payload
 ) {
-  if (sbStore.isSupabaseConfigured()) {
-    return sbStore.addTutorMessage(sessionId, payload);
-  }
+  return trySupabase(
+    () => sbStore.addTutorMessage(sessionId, payload),
+    () => {
   const { courseId, lessonId = null, role, content, language, isDemo = false } = payload;
   const id = uid('msg');
   const createdAt = new Date().toISOString();
@@ -412,12 +460,14 @@ export async function addTutorMessage(
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(id, sessionId, courseId, lessonId, role, content, language, isDemo ? 1 : 0, createdAt);
   return { id, courseId, lessonId, role, content, language, isDemo: Boolean(isDemo), createdAt };
+    }
+  );
 }
 
 export async function getTutorMessages(sessionId, courseId, limit = 30) {
-  if (sbStore.isSupabaseConfigured()) {
-    return sbStore.getTutorMessages(sessionId, courseId, limit);
-  }
+  return trySupabase(
+    () => sbStore.getTutorMessages(sessionId, courseId, limit),
+    () => {
   return db
     .prepare(
       `SELECT * FROM tutor_messages WHERE session_id = ? AND course_id = ? ORDER BY created_at ASC LIMIT ?`
@@ -433,6 +483,8 @@ export async function getTutorMessages(sessionId, courseId, limit = 30) {
       isDemo: Boolean(row.is_demo),
       createdAt: row.created_at,
     }));
+    }
+  );
 }
 
 function calculateStreak(dailyLogs) {
@@ -460,9 +512,9 @@ function calculateStreak(dailyLogs) {
 }
 
 export async function getAppState(sessionId) {
-  if (sbStore.isSupabaseConfigured()) {
-    return sbStore.getAppState(sessionId);
-  }
+  return trySupabase(
+    () => sbStore.getAppState(sessionId),
+    () => {
   const courses = db
     .prepare(`SELECT * FROM courses WHERE session_id = ? ORDER BY created_at DESC`)
     .all(sessionId)
@@ -630,4 +682,6 @@ export async function getAppState(sessionId) {
     },
     achievements,
   };
+    }
+  );
 }

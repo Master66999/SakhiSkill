@@ -12,6 +12,10 @@ function getClient() {
   if (!client) {
     client = createClient(config.supabaseUrl, config.supabaseServiceKey, {
       auth: { persistSession: false, autoRefreshToken: false },
+      global: {
+        fetch: (url, options = {}) =>
+          fetch(url, { ...options, signal: options.signal || AbortSignal.timeout(4000) }),
+      },
     });
   }
   return client;

@@ -11,6 +11,7 @@ async function upstashCommand(args) {
   if (!isUpstashConfigured()) return null;
   const res = await fetch(config.upstashUrl, {
     method: 'POST',
+    signal: AbortSignal.timeout(2500),
     headers: {
       Authorization: `Bearer ${config.upstashToken}`,
       'Content-Type': 'application/json',
@@ -29,6 +30,7 @@ async function upstashPipeline(commands) {
   if (!isUpstashConfigured()) return null;
   const res = await fetch(`${config.upstashUrl}/pipeline`, {
     method: 'POST',
+    signal: AbortSignal.timeout(2500),
     headers: {
       Authorization: `Bearer ${config.upstashToken}`,
       'Content-Type': 'application/json',
