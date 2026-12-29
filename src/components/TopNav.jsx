@@ -39,8 +39,8 @@ export default function TopNav({
         </button>
 
         {/* Nav Links + Language Switcher + User Profile */}
-        <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2 sm:gap-4 min-w-0 max-w-full">
-          <nav aria-label="Main navigation" className="flex flex-wrap items-center gap-1 sm:gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-4 min-w-0 max-w-full">
+          <nav aria-label="Main navigation" className="hidden md:flex flex-wrap items-center gap-1 sm:gap-2">
             {navItems.map((item) => {
               const active = activeTab === item.id;
               return (
@@ -77,6 +77,18 @@ export default function TopNav({
               ))}
             </select>
           </label>
+
+          {user?.role === 'admin' && (
+            <button
+              type="button"
+              onClick={() => onSelectTab('admin')}
+              className={`md:hidden px-2.5 py-1 rounded-full border-2 border-ink text-xs font-extrabold cursor-pointer ${
+                activeTab === 'admin' ? 'bg-yellow text-ink' : 'bg-white text-ink'
+              }`}
+            >
+              Admin
+            </button>
+          )}
 
           {/* User Profile & Logout */}
           {user && (

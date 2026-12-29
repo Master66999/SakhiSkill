@@ -201,7 +201,7 @@ export default function PracticeView({ activeCourse }) {
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Left: Problem List */}
-          <div className="lg:col-span-5 tactile-card p-4 text-ink space-y-2 max-h-[600px] overflow-y-auto">
+          <div className="lg:col-span-5 tactile-card p-4 text-ink space-y-2 max-h-[260px] lg:max-h-[600px] overflow-y-auto">
             <p className="text-xs font-extrabold uppercase text-muted px-1">
               Showing {filtered.length} problems
             </p>

@@ -1,348 +1,392 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ArrowRight,
   Award,
-  BookOpen,
-  Briefcase,
   CheckCircle2,
   Code2,
-  Compass,
-  Flame,
   Globe,
   Layers,
+  Menu,
   Mic,
   Play,
   ShieldCheck,
   Sparkles,
   Video,
+  X,
 } from 'lucide-react';
 
-const SCRIPT_BUBBLES = [
-  { label: 'सीखो', bg: 'bg-yellow', tilt: '-rotate-3' },
-  { label: 'Learn', bg: 'bg-sky', tilt: 'rotate-2' },
-  { label: 'शिका', bg: 'bg-green', tilt: '-rotate-2' },
-  { label: 'கற்க', bg: 'bg-pink', tilt: 'rotate-3' },
-  { label: 'শেখো', bg: 'bg-surface', tilt: '-rotate-2' },
-];
-
-const FEATURES = [
+const SHOWCASE_TABS = [
   {
-    title: 'Voice-First AI Tutor',
-    desc: 'Speak in 11 Indian languages with Saaras STT & Bulbul TTS, or toggle Socratic Mode for guided discovery.',
-    tag: 'Voice + Socratic',
-    bg: 'bg-pink',
+    id: 'voice',
+    label: 'Voice AI Tutor',
+    badge: '11 Languages + Socratic',
+    title: 'Ask doubts out loud in your mother tongue',
+    desc: 'Speak naturally in Hindi, Marathi, Tamil, Bengali, Telugu, or English. Toggle Socratic Mode so the AI guides you with hints instead of spoiling the answer.',
+    points: ['Saaras v4 Speech-to-Text', 'Bulbul v4 Voice Playback', 'Socratic & Feynman Modes'],
+    accent: 'bg-pink',
     icon: Mic,
   },
   {
-    title: '106+ Coding Challenges',
-    desc: 'Practice Beginner to Advanced problems tailored to your Quest with instant automated test-case verification.',
-    tag: 'Test Runner',
-    bg: 'bg-sky',
+    id: 'practice',
+    label: '106+ Coding Arena',
+    badge: 'Quest-Matched',
+    title: 'Write code and pass real test cases',
+    desc: 'Every Quest unlocks Beginner, Intermediate, and Advanced coding challenges with a built-in sandboxed test runner and instant pass/fail diagnostics.',
+    points: ['106+ Curated Problems', 'Automated Test Cases', 'Per-Quest Progress Tracking'],
+    accent: 'bg-sky',
     icon: Code2,
   },
   {
-    title: 'AI Video & Mic Interviews',
-    desc: 'Test your camera & mic in the Green Room, answer role-specific questions, and get instant /10 rubric feedback.',
-    tag: 'Live Green Room',
-    bg: 'bg-yellow',
+    id: 'interview',
+    label: 'Video & Mic Interview',
+    badge: 'Live Green Room',
+    title: 'Rehearse real interviews before the big day',
+    desc: 'Test your camera and mic in the Green Room, answer role-specific questions by voice or text, and receive an instant /10 rubric score and hiring verdict.',
+    points: ['Live Camera & Mic Check', 'Role & Seniority Presets', 'Strengths & Sample Answers'],
+    accent: 'bg-yellow',
     icon: Video,
   },
   {
-    title: 'Feynman Teach-Back',
-    desc: 'Explain concepts in plain words to an AI beginner that catches jargon, missing steps, and scores clarity.',
-    tag: 'Learning Science',
-    bg: 'bg-green',
-    icon: Sparkles,
-  },
-  {
-    title: 'Notes-to-Quest & Flashcards',
-    desc: 'Paste your syllabus or study notes to generate a custom roadmap, plus interleaved active-recall flashcards.',
-    tag: 'Active Recall',
-    bg: 'bg-surface',
-    icon: Layers,
-  },
-  {
-    title: 'Verified Certificates',
-    desc: 'Complete every lesson in a quest to unlock shareable certificates with public verification IDs.',
-    tag: 'Proof of Skill',
-    bg: 'bg-sky',
+    id: 'certs',
+    label: 'Notes & Certificates',
+    badge: 'Proof of Skill',
+    title: 'Turn any syllabus into a verified credential',
+    desc: 'Paste your lecture notes or job description to build a custom Quest, review with interleaved flashcards, and claim a publicly verifiable certificate.',
+    points: ['Notes-to-Quest Generator', 'Interleaved Flashcards', 'Public /verify Certificate IDs'],
+    accent: 'bg-green',
     icon: ShieldCheck,
   },
 ];
 
-const STEPS = [
-  {
-    num: '1',
-    title: 'Pick a Skill or Paste Notes',
-    desc: 'Choose Python, SQL, System Design, or paste your own syllabus to build a personalised roadmap in seconds.',
-    bg: 'bg-yellow',
-  },
-  {
-    num: '2',
-    title: 'Learn, Code & Teach Back',
-    desc: 'Listen to lessons, solve coding test cases, flip interleaved flashcards, and explain concepts with Feynman mode.',
-    bg: 'bg-sky',
-  },
-  {
-    num: '3',
-    title: 'Ace Interviews & Earn Badges',
-    desc: 'Practice in the Video & Mic AI Interview room, track your streak, and claim verified completion certificates.',
-    bg: 'bg-green',
-  },
+const LANGUAGES_LIST = [
+  'English',
+  'हिन्दी',
+  'मराठी',
+  'தமிழ்',
+  'తెలుగు',
+  'বাংলা',
+  'ಕನ್ನಡ',
+  'ગુજરાતી',
+  'ਪੰਜਾਬੀ',
+  'മലയാളം',
+  'ଓଡ଼ିଆ',
 ];
 
 export default function LandingView({ onGetStarted }) {
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [activeShowcase, setActiveShowcase] = useState('voice');
+
+  const currentTab = SHOWCASE_TABS.find((t) => t.id === activeShowcase) || SHOWCASE_TABS[0];
+  const CurrentIcon = currentTab.icon;
+
   return (
-    <div className="min-h-screen bg-violet text-white flex flex-col">
-      {/* Top Navbar */}
-      <header className="max-w-6xl w-full mx-auto px-4 sm:px-6 pt-5 pb-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <span className="text-2xl sm:text-3xl font-extrabold tracking-tight text-yellow">
-            SkillSaathi
-          </span>
-          <span className="hidden sm:inline-block px-2.5 py-0.5 rounded-full bg-white/15 border border-white/30 text-[11px] font-extrabold">
-            Bolo. Seekho. Level up.
-          </span>
-        </div>
-
-        <nav className="hidden md:flex items-center gap-6 text-sm font-bold text-white/90">
-          <a href="#features" className="hover:text-yellow transition-colors">
-            Features
-          </a>
-          <a href="#how-it-works" className="hover:text-yellow transition-colors">
-            How it works
-          </a>
-          <a href="#languages" className="hover:text-yellow transition-colors">
-            11 Languages
-          </a>
-        </nav>
-
-        <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => onGetStarted('login')}
-            className="tactile-btn bg-surface text-ink px-4 py-2 text-xs sm:text-sm font-extrabold cursor-pointer"
-          >
-            Sign In
-          </button>
-          <button
-            type="button"
-            onClick={() => onGetStarted('register')}
-            className="tactile-btn bg-yellow text-ink px-4 py-2 text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            Get Started Free <ArrowRight className="w-4 h-4" />
-          </button>
-        </div>
-      </header>
-
-      {/* Hero Section */}
-      <section className="max-w-6xl w-full mx-auto px-4 sm:px-6 py-10 sm:py-14 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-        <div className="lg:col-span-7 space-y-6">
-          <div className="flex flex-wrap items-center gap-2.5">
-            {SCRIPT_BUBBLES.map((b) => (
-              <span
-                key={b.label}
-                className={`script-bubble ${b.bg} ${b.tilt} text-ink px-3.5 py-1.5 text-sm font-extrabold`}
-              >
-                {b.label}
-              </span>
-            ))}
+    <div className="min-h-screen bg-[#F7F5FF] text-ink flex flex-col">
+      {/* Crisp Sticky Top Navigation */}
+      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b-3 border-ink">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="w-9 h-9 rounded-xl bg-violet border-2 border-ink flex items-center justify-center text-yellow font-extrabold text-lg shadow-[0_2px_0_#17123A]">
+              S
+            </span>
+            <span className="text-xl sm:text-2xl font-extrabold tracking-tight text-ink">
+              SkillSaathi
+            </span>
           </div>
 
-          <h1 className="text-4xl sm:text-5xl lg:text-6xl font-extrabold leading-[1.06] tracking-tight">
-            Master Any Skill in{' '}
-            <span className="text-yellow">Your Own Language.</span>
-          </h1>
+          <nav className="hidden md:flex items-center gap-7 text-sm font-extrabold text-muted">
+            <a href="#showcase" className="hover:text-violet transition-colors">
+              Platform
+            </a>
+            <a href="#languages" className="hover:text-violet transition-colors">
+              Languages
+            </a>
+            <a href="#outcomes" className="hover:text-violet transition-colors">
+              Outcomes
+            </a>
+          </nav>
 
-          <p className="text-base sm:text-lg text-white/90 max-w-xl leading-relaxed font-medium">
-            SkillSaathi combines a voice-first AI tutor, personalised quest roadmaps, 106+ coding challenges with real test cases, and live video &amp; mic mock interviews.
-          </p>
-
-          <div className="flex flex-wrap items-center gap-3 pt-1">
+          <div className="hidden sm:flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => onGetStarted('login')}
+              className="px-4 py-2 rounded-xl text-sm font-extrabold text-ink hover:bg-sky/40 transition-colors cursor-pointer"
+            >
+              Sign In
+            </button>
             <button
               type="button"
               onClick={() => onGetStarted('register')}
-              className="tactile-btn bg-yellow text-ink px-6 py-3.5 text-base font-extrabold inline-flex items-center gap-2 cursor-pointer"
+              className="tactile-btn bg-violet text-white px-4 py-2 text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <Play className="w-5 h-5 fill-ink" />
-              Start Learning Free
+              Start Free <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Mobile Hamburger */}
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((v) => !v)}
+            aria-label="Toggle menu"
+            className="sm:hidden p-2 rounded-xl border-2 border-ink bg-yellow cursor-pointer"
+          >
+            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+          </button>
+        </div>
+
+        {/* Mobile Dropdown Drawer */}
+        {mobileMenuOpen && (
+          <div className="sm:hidden border-t-2 border-ink bg-white px-4 py-4 space-y-3">
+            <div className="flex flex-col gap-2 text-sm font-extrabold">
+              <a
+                href="#showcase"
+                onClick={() => setMobileMenuOpen(false)}
+                className="py-1.5 text-ink"
+              >
+                Platform
+              </a>
+              <a
+                href="#languages"
+                onClick={() => setMobileMenuOpen(false)}
+                className="py-1.5 text-ink"
+              >
+                11 Languages
+              </a>
+              <a
+                href="#outcomes"
+                onClick={() => setMobileMenuOpen(false)}
+                className="py-1.5 text-ink"
+              >
+                Outcomes
+              </a>
+            </div>
+            <div className="grid grid-cols-2 gap-2 pt-2 border-t-2 border-ink/10">
+              <button
+                type="button"
+                onClick={() => onGetStarted('login')}
+                className="tactile-btn bg-sky text-ink py-2.5 text-xs font-extrabold cursor-pointer"
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => onGetStarted('register')}
+                className="tactile-btn bg-yellow text-ink py-2.5 text-xs font-extrabold cursor-pointer"
+              >
+                Get Started
+              </button>
+            </div>
+          </div>
+        )}
+      </header>
+
+      {/* Editorial Light Hero */}
+      <section className="max-w-6xl w-full mx-auto px-4 sm:px-6 pt-10 pb-12 sm:py-16 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
+        <div className="lg:col-span-7 space-y-6">
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-yellow border-2 border-ink text-xs font-extrabold shadow-[0_2px_0_#17123A]">
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Multilingual AI Learning + Coding + Mock Interviews</span>
+          </div>
+
+          <h1 className="text-4xl sm:text-5xl lg:text-6xl font-extrabold leading-[1.06] tracking-tight text-ink">
+            Learn by doing.{' '}
+            <span className="bg-violet text-white px-2.5 py-0.5 rounded-2xl inline-block mt-1">
+              Speak &amp; Code
+            </span>{' '}
+            to mastery.
+          </h1>
+
+          <p className="text-base sm:text-lg text-muted max-w-xl leading-relaxed font-semibold">
+            Built for learners who want real outcomes—not passive videos. Build custom quests from any topic or syllabus, practice 106+ coding problems, and ace live AI video interviews.
+          </p>
+
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+            <button
+              type="button"
+              onClick={() => onGetStarted('register')}
+              className="tactile-btn bg-violet text-white px-6 py-3.5 text-base font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Play className="w-5 h-5 fill-yellow text-yellow" />
+              Create Free Account
             </button>
             <button
               type="button"
               onClick={() => onGetStarted('login')}
-              className="tactile-btn bg-sky text-ink px-5 py-3.5 text-sm sm:text-base font-extrabold cursor-pointer"
+              className="tactile-btn bg-white text-ink px-6 py-3.5 text-base font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
             >
-              Sign In to Dashboard
+              Sign In
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4 pt-2 text-xs font-extrabold text-white/85">
-            <span className="inline-flex items-center gap-1.5">
-              <CheckCircle2 className="w-4 h-4 text-green" /> Free Starter Plan
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <Globe className="w-4 h-4 text-yellow" /> 11 Indian Languages
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <Flame className="w-4 h-4 text-pink" /> Streaks &amp; Certificates
-            </span>
+          <div className="grid grid-cols-3 gap-3 pt-2 max-w-md">
+            <div className="rounded-2xl border-2 border-ink bg-white p-3 text-center">
+              <p className="text-xl sm:text-2xl font-extrabold text-violet">11</p>
+              <p className="text-[11px] font-bold text-muted">Languages</p>
+            </div>
+            <div className="rounded-2xl border-2 border-ink bg-white p-3 text-center">
+              <p className="text-xl sm:text-2xl font-extrabold text-violet">106+</p>
+              <p className="text-[11px] font-bold text-muted">Code Tests</p>
+            </div>
+            <div className="rounded-2xl border-2 border-ink bg-white p-3 text-center">
+              <p className="text-xl sm:text-2xl font-extrabold text-violet">24/7</p>
+              <p className="text-[11px] font-bold text-muted">AI Interviewer</p>
+            </div>
           </div>
         </div>
 
-        {/* Hero Interactive-Style Preview Card */}
+        {/* Phone / Studio Mockup Card */}
         <div className="lg:col-span-5">
-          <div className="tactile-card-lg bg-surface text-ink p-6 space-y-4">
+          <div className="tactile-card-lg bg-ink text-white p-5 sm:p-6 space-y-4">
             <div className="flex items-center justify-between">
-              <span className="px-3 py-1 rounded-full bg-sky border-2 border-ink text-xs font-extrabold">
-                Live Learner Preview
-              </span>
-              <span className="px-3 py-1 rounded-full bg-yellow border-2 border-ink text-xs font-extrabold">
-                Level 4 • 620 XP
-              </span>
+              <div className="flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded-full bg-pink" />
+                <span className="w-3 h-3 rounded-full bg-yellow" />
+                <span className="w-3 h-3 rounded-full bg-green" />
+              </div>
+              <span className="text-[11px] font-extrabold text-sky">SkillSaathi Studio</span>
             </div>
 
-            <div className="rounded-2xl border-3 border-ink bg-sky/25 p-4 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="font-extrabold text-sm inline-flex items-center gap-1.5">
-                  <Compass className="w-4 h-4 text-violet" /> System Design Quest
-                </span>
-                <span className="text-xs font-extrabold text-green">80%</span>
-              </div>
-              <div className="w-full h-3 bg-white rounded-full border-2 border-ink overflow-hidden">
-                <div className="h-full bg-green w-4/5" />
-              </div>
-              <p className="text-xs font-bold text-muted">
-                Next: Caching &amp; Rate Limiting • 106 coding problems unlocked
+            <div className="rounded-2xl bg-violet p-4 border-2 border-white/20 space-y-2">
+              <span className="px-2.5 py-0.5 rounded-full bg-yellow text-ink text-[10px] font-extrabold">
+                Active Quest
+              </span>
+              <p className="text-lg font-extrabold">System Design &amp; Caching</p>
+              <p className="text-xs text-white/85">
+                &ldquo;Explain cache-aside in your own words...&rdquo;
               </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <div className="rounded-2xl border-2 border-ink bg-yellow/45 p-3 space-y-1">
-                <Briefcase className="w-4 h-4 text-ink" />
-                <p className="font-extrabold">AI Mock Interview</p>
-                <p className="text-ink/75 font-bold">Video + Mic Ready</p>
-              </div>
-              <div className="rounded-2xl border-2 border-ink bg-green/30 p-3 space-y-1">
-                <Award className="w-4 h-4 text-ink" />
-                <p className="font-extrabold">Verified Certs</p>
-                <p className="text-ink/75 font-bold">Public ID Lookup</p>
-              </div>
+            <div className="rounded-2xl bg-white/10 p-4 border-2 border-white/15 space-y-2 font-mono text-xs">
+              <p className="text-green font-bold">✓ Test 1: solve(2, 3) === 5</p>
+              <p className="text-green font-bold">✓ Test 2: solve(-4, 10) === 6</p>
+              <p className="text-yellow font-bold">★ +50 XP • Streak: 5 days</p>
             </div>
 
-            <button
-              type="button"
-              onClick={() => onGetStarted('register')}
-              className="tactile-btn w-full bg-pink text-ink py-3 text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
-            >
-              Launch Your First Quest <ArrowRight className="w-4 h-4" />
-            </button>
+            <div className="flex items-center justify-between bg-green text-ink rounded-2xl p-3.5 border-2 border-white font-extrabold text-xs">
+              <span className="inline-flex items-center gap-1.5">
+                <Award className="w-4 h-4" /> AI Interview Verdict: Strong Hire
+              </span>
+              <span>92%</span>
+            </div>
           </div>
         </div>
       </section>
 
-      {/* Metrics / Trust Bar */}
-      <section id="languages" className="max-w-6xl w-full mx-auto px-4 sm:px-6 py-4">
-        <div className="tactile-card bg-surface text-ink p-5 grid grid-cols-2 md:grid-cols-4 gap-4 text-center">
-          <div>
-            <p className="text-2xl sm:text-3xl font-extrabold text-violet">11</p>
-            <p className="text-xs font-extrabold text-muted">Indian Languages Supported</p>
+      {/* Dark Ink Interactive Showcase Band */}
+      <section id="showcase" className="bg-ink text-white py-14 px-4 sm:px-6 border-y-3 border-ink">
+        <div className="max-w-6xl mx-auto space-y-8">
+          <div className="text-center space-y-2">
+            <span className="inline-block px-3 py-1 rounded-full bg-yellow text-ink text-xs font-extrabold">
+              Interactive Platform Tour
+            </span>
+            <h2 className="text-3xl sm:text-4xl font-extrabold">
+              Four Studios. One Unified Learning Flow.
+            </h2>
           </div>
-          <div>
-            <p className="text-2xl sm:text-3xl font-extrabold text-violet">106+</p>
-            <p className="text-xs font-extrabold text-muted">Coding Practice Challenges</p>
+
+          {/* Tab Pills */}
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            {SHOWCASE_TABS.map((tab) => {
+              const active = tab.id === activeShowcase;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveShowcase(tab.id)}
+                  className={`px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-extrabold border-2 transition-all cursor-pointer ${
+                    active
+                      ? 'bg-yellow text-ink border-white shadow-[0_3px_0_#FFFFFF]'
+                      : 'bg-white/10 text-white border-white/25 hover:bg-white/20'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
           </div>
-          <div>
-            <p className="text-2xl sm:text-3xl font-extrabold text-violet">4</p>
-            <p className="text-xs font-extrabold text-muted">Learning-Science AI Modes</p>
-          </div>
-          <div>
-            <p className="text-2xl sm:text-3xl font-extrabold text-violet">100%</p>
-            <p className="text-xs font-extrabold text-muted">Verifiable Skill Certificates</p>
+
+          {/* Active Showcase Card */}
+          <div className="rounded-3xl bg-white text-ink border-3 border-white p-6 sm:p-8 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+            <div className="md:col-span-7 space-y-4">
+              <span
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full ${currentTab.accent} border-2 border-ink text-xs font-extrabold`}
+              >
+                <CurrentIcon className="w-3.5 h-3.5" />
+                {currentTab.badge}
+              </span>
+              <h3 className="text-2xl sm:text-3xl font-extrabold">{currentTab.title}</h3>
+              <p className="text-sm sm:text-base text-muted font-medium leading-relaxed">
+                {currentTab.desc}
+              </p>
+              <button
+                type="button"
+                onClick={() => onGetStarted('register')}
+                className="tactile-btn bg-violet text-white px-5 py-2.5 text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer"
+              >
+                Try {currentTab.label} Free <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="md:col-span-5 space-y-2.5">
+              {currentTab.points.map((pt) => (
+                <div
+                  key={pt}
+                  className="rounded-2xl border-2 border-ink bg-sky/25 p-3.5 flex items-center gap-2.5 text-sm font-extrabold"
+                >
+                  <CheckCircle2 className="w-5 h-5 text-green shrink-0" />
+                  <span>{pt}</span>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       </section>
 
-      {/* Features Bento Grid */}
-      <section id="features" className="max-w-6xl w-full mx-auto px-4 sm:px-6 py-12 space-y-6">
+      {/* Languages & Outcomes Section */}
+      <section id="languages" className="max-w-6xl w-full mx-auto px-4 sm:px-6 py-12 space-y-8">
         <div className="text-center space-y-2">
-          <span className="inline-block px-3 py-1 rounded-full bg-yellow text-ink border-2 border-ink text-xs font-extrabold">
-            Everything You Need to Level Up
-          </span>
-          <h2 className="text-3xl sm:text-4xl font-extrabold">
-            Built on Cognitive Science &amp; Real Practice
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky border-2 border-ink text-xs font-extrabold">
+            <Globe className="w-3.5 h-3.5" /> Built for India &amp; Beyond
+          </div>
+          <h2 className="text-2xl sm:text-3xl font-extrabold">
+            Switch scripts &amp; voice seamlessly across 11 languages
           </h2>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {FEATURES.map((f) => {
-            const Icon = f.icon;
-            return (
-              <div key={f.title} className="tactile-card bg-surface text-ink p-6 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className={`w-11 h-11 rounded-2xl ${f.bg} border-3 border-ink flex items-center justify-center`}>
-                    <Icon className="w-5 h-5 text-ink" />
-                  </div>
-                  <span className="px-2.5 py-0.5 rounded-full bg-sky/40 border-2 border-ink text-[11px] font-extrabold">
-                    {f.tag}
-                  </span>
-                </div>
-                <h3 className="text-xl font-extrabold">{f.title}</h3>
-                <p className="text-sm font-medium text-muted leading-relaxed">{f.desc}</p>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* How It Works */}
-      <section id="how-it-works" className="max-w-6xl w-full mx-auto px-4 sm:px-6 py-10 space-y-6">
-        <div className="text-center space-y-2">
-          <h2 className="text-3xl sm:text-4xl font-extrabold">How SkillSaathi Works</h2>
-          <p className="text-white/85 text-sm sm:text-base">
-            From zero to interview-ready in three structured steps.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          {STEPS.map((s) => (
-            <div key={s.num} className="tactile-card bg-surface text-ink p-6 space-y-3">
-              <span
-                className={`inline-flex w-9 h-9 rounded-full ${s.bg} border-3 border-ink items-center justify-center text-base font-extrabold`}
-              >
-                {s.num}
-              </span>
-              <h3 className="text-lg font-extrabold">{s.title}</h3>
-              <p className="text-sm text-muted font-medium leading-relaxed">{s.desc}</p>
-            </div>
+        <div className="flex flex-wrap items-center justify-center gap-2.5">
+          {LANGUAGES_LIST.map((lang) => (
+            <span
+              key={lang}
+              className="px-4 py-2 rounded-2xl bg-white border-2 border-ink text-sm font-extrabold shadow-[0_3px_0_#17123A]"
+            >
+              {lang}
+            </span>
           ))}
         </div>
-      </section>
 
-      {/* Final CTA Banner */}
-      <section className="max-w-5xl w-full mx-auto px-4 sm:px-6 py-10">
-        <div className="tactile-card-lg bg-yellow text-ink p-8 sm:p-10 flex flex-col md:flex-row items-center justify-between gap-6">
+        <div id="outcomes" className="tactile-card-lg bg-violet text-white p-7 sm:p-10 flex flex-col md:flex-row items-center justify-between gap-6">
           <div className="space-y-2 text-center md:text-left">
+            <div className="inline-flex items-center gap-1.5 text-yellow text-xs font-extrabold uppercase">
+              <Layers className="w-4 h-4" /> Start in 15 Seconds
+            </div>
             <h2 className="text-2xl sm:text-3xl font-extrabold">
-              Ready to build real skills?
+              Ready to build your first skill quest?
             </h2>
-            <p className="text-sm sm:text-base font-bold text-ink/80 max-w-xl">
-              Create your free account in 15 seconds and start your personalised AI learning quest today.
+            <p className="text-sm text-white/85 max-w-lg font-medium">
+              Works on desktop and mobile—sign up free and jump straight into your personalised dashboard.
             </p>
           </div>
           <button
             type="button"
             onClick={() => onGetStarted('register')}
-            className="tactile-btn bg-surface text-ink px-6 py-3.5 text-base font-extrabold inline-flex items-center gap-2 shrink-0 cursor-pointer"
+            className="tactile-btn bg-yellow text-ink px-6 py-3.5 text-base font-extrabold inline-flex items-center gap-2 shrink-0 cursor-pointer"
           >
-            <BookOpen className="w-5 h-5" />
-            Create Free Account
+            Get Started Free <ArrowRight className="w-5 h-5" />
           </button>
         </div>
       </section>
 
-      {/* Footer */}
-      <footer className="mt-auto border-t-2 border-white/15 py-6 px-4 text-center text-xs font-bold text-white/80">
-        SkillSaathi — Bolo. Seekho. Level up. • Multilingual AI Learning &amp; Interview Studio
+      <footer className="mt-auto border-t-3 border-ink bg-white py-5 px-4 text-center text-xs font-extrabold text-muted">
+        SkillSaathi — Bolo. Seekho. Level up. • Built for Mobile &amp; Desktop
       </footer>
     </div>
   );

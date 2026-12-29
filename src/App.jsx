@@ -3,6 +3,7 @@ import { AlertCircle, Loader2 } from 'lucide-react';
 import { api } from './api/client.js';
 import { ensureScriptFont } from './utils/fonts.js';
 import TopNav from './components/TopNav.jsx';
+import MobileBottomNav from './components/MobileBottomNav.jsx';
 import LandingView from './components/LandingView.jsx';
 import LoginView from './components/LoginView.jsx';
 import DashboardView from './components/DashboardView.jsx';
@@ -263,7 +264,7 @@ export default function App() {
         onOpenAccount={() => setShowAccountModal(true)}
       />
 
-      <main className="flex-1 w-full">
+      <main className="flex-1 w-full pb-24 md:pb-6">
         {activeTab === 'dashboard' && (
           <DashboardView
             user={user}
@@ -392,6 +393,11 @@ export default function App() {
           onReviewed={refreshState}
         />
       )}
+
+      <MobileBottomNav
+        activeTab={activeTab === 'builder' ? 'dashboard' : activeTab}
+        onSelectTab={setActiveTab}
+      />
     </div>
   );
 }
