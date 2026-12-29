@@ -34,9 +34,14 @@ export default function TopNav({
         <button
           type="button"
           onClick={() => onSelectTab('dashboard')}
-          className="text-2xl sm:text-[26px] font-extrabold tracking-tight text-yellow cursor-pointer leading-none shrink-0"
+          className="inline-flex items-center gap-2 text-2xl sm:text-[26px] font-extrabold tracking-tight text-yellow cursor-pointer leading-none shrink-0"
         >
-          SkillSaathi
+          <img
+            src="/skillsaathi-logo.jpg"
+            alt="SkillSaathi logo"
+            className="w-8 h-8 rounded-xl border-2 border-ink object-cover shadow-[0_2px_0_#17123A]"
+          />
+          <span>SkillSaathi</span>
         </button>
 
         {/* Nav Links + Language Switcher + User Profile */}

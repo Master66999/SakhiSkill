@@ -85,9 +85,11 @@ export default function LandingView({ onGetStarted }) {
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b-3 border-ink">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <span className="w-9 h-9 rounded-xl bg-violet border-2 border-ink flex items-center justify-center text-yellow font-extrabold text-lg shadow-[0_2px_0_#17123A]">
-              S
-            </span>
+            <img
+              src="/skillsaathi-logo.jpg"
+              alt="SkillSaathi logo"
+              className="w-10 h-10 rounded-xl border-2 border-ink object-cover shadow-[0_2px_0_#17123A]"
+            />
             <span className="text-xl sm:text-2xl font-extrabold tracking-tight text-ink">
               SkillSaathi
             </span>

@@ -107,7 +107,14 @@ export default function LoginView({
                 <ArrowLeft className="w-3.5 h-3.5" /> Back to Landing Page
               </button>
             )}
-            <p className="text-yellow font-extrabold text-xl tracking-tight">SkillSaathi</p>
+            <div className="flex items-center gap-2.5">
+              <img
+                src="/skillsaathi-logo.jpg"
+                alt="SkillSaathi logo"
+                className="w-10 h-10 rounded-xl border-2 border-ink object-cover shadow-[0_2px_0_#17123A]"
+              />
+              <p className="text-yellow font-extrabold text-2xl tracking-tight">SkillSaathi</p>
+            </div>
             <h1 className="text-4xl sm:text-5xl font-extrabold leading-[1.08] tracking-tight">
               Bolo. Seekho.
               <br />
