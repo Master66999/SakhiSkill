@@ -17,6 +17,8 @@ const { CircuitBreaker, CircuitOpenError, coalesceInFlight, withRetry } = await 
 );
 const { createApp } = await import('../index.js');
 const store = await import('../db/store.js');
+const { compressTutorHistory } = await import('../services/aiProvider.js');
+const { buildQuizCacheKey, buildInterviewCacheKey } = await import('../services/redis.js');
 
 function startTestServer() {
   const app = createApp();
@@ -590,4 +592,41 @@ test('Profile settings & Coding Practice Arena (100+ problems + sandboxed test r
   assert.equal(passBody.allPassed, true);
   assert.equal(passBody.passedCount, passBody.totalCount);
   assert.equal(passBody.submissions['js-beg-1'].allPassed, true);
+});
+
+test('AI Efficiency: cache key normalization & tutor history compression', () => {
+  const q1 = buildQuizCacheKey({
+    skill: 'Python',
+    level: 'Beginner',
+    language: 'en-IN',
+    lessonTitle: 'Loops',
+    questionCount: 4,
+  });
+  const q2 = buildQuizCacheKey({
+    skill: ' python ',
+    level: 'beginner',
+    language: 'en-in',
+    lessonTitle: 'loops',
+    questionCount: 4,
+  });
+  assert.equal(q1, q2);
+  assert.ok(q1.startsWith('skillsaathi:quiz:v1:'));
+
+  const i1 = buildInterviewCacheKey({
+    roleTitle: 'System Design',
+    difficulty: 'Mid-Level',
+    language: 'en-IN',
+    questionCount: 3,
+  });
+  assert.ok(i1.startsWith('skillsaathi:interview:v1:'));
+
+  const longHistory = Array.from({ length: 10 }, (_, idx) => ({
+    role: idx % 2 === 0 ? 'user' : 'assistant',
+    content: `Message number ${idx + 1} discussing caching and rate limits`,
+  }));
+  const compressed = compressTutorHistory(longHistory, 4);
+  assert.equal(compressed.length, 5); // 1 summary system message + 4 recent turns
+  assert.equal(compressed[0].role, 'system');
+  assert.ok(compressed[0].content.includes('6 turns'));
+  assert.equal(compressed[4].content, 'Message number 10 discussing caching and rate limits');
 });

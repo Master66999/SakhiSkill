@@ -22,6 +22,7 @@ import {
 } from '../services/sarvam.js';
 import {
   analyzeImageWithGemini,
+  compressTutorHistory,
   generateStructuredJson,
   generateTextWithFallback,
   getProviderBreakerSnapshots,
@@ -30,7 +31,9 @@ import {
 } from '../services/aiProvider.js';
 import { getMetricsSnapshot, recordSttUsage, recordTtsUsage } from '../services/metrics.js';
 import {
+  buildInterviewCacheKey,
   buildLessonCacheKey,
+  buildQuizCacheKey,
   buildTtsCacheKey,
   cacheGet,
   cacheSet,
@@ -504,21 +507,34 @@ router.post('/interviews/start', quizGenLimiter, async (req, res) => {
     }
 
     const langMeta = getLanguageMeta(language);
+    const interviewCacheKey = buildInterviewCacheKey({
+      roleTitle,
+      difficulty,
+      language: langMeta.code,
+      questionCount,
+    });
     let questions;
     let isDemo = false;
+    let cachedHit = false;
 
     if (!isAnyLlmConfigured()) {
       questions = buildDemoInterviewQuestions({ roleTitle, difficulty, questionCount });
       isDemo = true;
     } else {
-      const { data: parsed } = await generateStructuredJson({
-        sarvamModel: config.models.curriculum,
-        temperature: 0.45,
-        maxTokens: 1600,
-        messages: [
-          {
-            role: 'system',
-            content: `You are a senior technical interviewer. Generate ${questionCount} realistic ${difficulty} interview questions for "${roleTitle}".
+      const cachedQuestions = !req.body?.force ? await cacheGet(interviewCacheKey) : null;
+      if (Array.isArray(cachedQuestions) && cachedQuestions.length > 0) {
+        questions = cachedQuestions;
+        cachedHit = true;
+      } else {
+        const { data: parsed } = await coalesceInFlight(`interview:${interviewCacheKey}`, () =>
+          generateStructuredJson({
+            sarvamModel: config.models.curriculum,
+            temperature: 0.45,
+            maxTokens: 1400,
+            messages: [
+              {
+                role: 'system',
+                content: `You are a senior technical interviewer. Generate ${questionCount} realistic ${difficulty} interview questions for "${roleTitle}".
 Write in ${langMeta.name} (${langMeta.nativeName}) keeping technical terms accurate.
 Return ONLY valid JSON:
 {
@@ -530,19 +546,25 @@ Return ONLY valid JSON:
     }
   ]
 }`,
-          },
-          {
-            role: 'user',
-            content: `Role/Topic: ${roleTitle}\nDifficulty: ${difficulty}\nCount: ${questionCount}`,
-          },
-        ],
-      });
-      questions = Array.isArray(parsed?.questions) && parsed.questions.length > 0
-        ? parsed.questions.slice(0, questionCount)
-        : buildDemoInterviewQuestions({ roleTitle, difficulty, questionCount });
+              },
+              {
+                role: 'user',
+                content: `Role/Topic: ${roleTitle}\nDifficulty: ${difficulty}\nCount: ${questionCount}`,
+              },
+            ],
+          })
+        );
+        questions =
+          Array.isArray(parsed?.questions) && parsed.questions.length > 0
+            ? parsed.questions.slice(0, questionCount)
+            : buildDemoInterviewQuestions({ roleTitle, difficulty, questionCount });
+        if (Array.isArray(parsed?.questions) && parsed.questions.length > 0) {
+          await cacheSet(interviewCacheKey, questions, 60 * 60 * 24 * 7);
+        }
+      }
     }
 
-    if (req.userId) {
+    if (req.userId && !cachedHit) {
       store.incrementUserUsage(req.userId, { aiCalls: 1 });
     }
 
@@ -596,8 +618,9 @@ router.post('/interviews/:interviewId/answer', tutorLimiter, async (req, res) =>
     } else {
       const { data: parsed } = await generateStructuredJson({
         sarvamModel: config.models.tutor,
+        tier: 'fast',
         temperature: 0.35,
-        maxTokens: 900,
+        maxTokens: 600,
         messages: [
           {
             role: 'system',
@@ -721,8 +744,9 @@ router.post('/lessons/:lessonId/feynman', exerciseLimiter, async (req, res) => {
     } else {
       const { data: parsed } = await generateStructuredJson({
         sarvamModel: config.models.tutor,
+        tier: 'fast',
         temperature: 0.4,
-        maxTokens: 900,
+        maxTokens: 600,
         messages: [
           {
             role: 'system',
@@ -1585,10 +1609,7 @@ Respond in ${langMeta.name} (${langMeta.nativeName}). ${socraticRules}`;
 
       const chatMessages = [
         { role: 'system', content: systemPrompt },
-        ...history.map((m) => ({
-          role: m.role === 'assistant' ? 'assistant' : 'user',
-          content: m.content,
-        })),
+        ...compressTutorHistory(history, 4),
         { role: 'user', content: cleanMsg },
       ];
 
@@ -1683,10 +1704,7 @@ Respond in ${langMeta.name} (${langMeta.nativeName}). ${socraticRules}`;
 
       const chatMessages = [
         { role: 'system', content: systemPrompt },
-        ...history.map((m) => ({
-          role: m.role === 'assistant' ? 'assistant' : 'user',
-          content: m.content,
-        })),
+        ...compressTutorHistory(history, 4),
         { role: 'user', content: cleanMsg },
       ];
 
@@ -1775,17 +1793,6 @@ router.post('/quiz/generate', quizGenLimiter, aiIdempotency, async (req, res) =>
       return res.status(400).json({ error: 'Unsupported language code.' });
     }
 
-    if (req.userId) {
-      const ent = store.getUserEntitlements(req.userId);
-      if (ent.usage.activeQuests >= ent.limits.maxActiveQuests) {
-        return res.status(403).json({
-          error: `Your ${ent.label} plan allows up to ${ent.limits.maxActiveQuests} active quests. Upgrade to Pro for unlimited quests.`,
-          code: 'PlanLimitReached',
-        });
-      }
-      store.incrementUserUsage(req.userId, { aiCalls: 1 });
-    }
-
     const course = await store.getCourseById(req.sessionId, courseId);
     if (!course) return res.status(404).json({ error: 'Course not found.' });
 
@@ -1797,13 +1804,26 @@ router.post('/quiz/generate', quizGenLimiter, aiIdempotency, async (req, res) =>
 
     const langMeta = getLanguageMeta(language);
     const count = Math.min(6, Math.max(3, Math.round(Number(numQuestions) || 4)));
+    const quizCacheKey = buildQuizCacheKey({
+      skill: course.skill,
+      level: course.level,
+      language: langMeta.code,
+      lessonTitle: selectedLessons.map((l) => l.title).join('|'),
+      questionCount: count,
+    });
 
     let quiz;
+    let cachedQuiz = false;
     if (!isAnyLlmConfigured()) {
       quiz = buildDemoQuiz({ course, lessons: selectedLessons, language: langMeta.name });
     } else {
-      const lessonContext = selectedLessons.map((l) => `- ${l.title}: ${l.summary}`).join('\n');
-      const systemPrompt = `You are SkillSaathi's assessment designer. Create a ${count}-question multiple-choice quiz testing real understanding (not trivia).
+      const hit = !req.body?.force ? await cacheGet(quizCacheKey) : null;
+      if (hit) {
+        quiz = { ...hit, cached: true };
+        cachedQuiz = true;
+      } else {
+        const lessonContext = selectedLessons.map((l) => `- ${l.title}: ${l.summary}`).join('\n');
+        const systemPrompt = `You are SkillSaathi's assessment designer. Create a ${count}-question multiple-choice quiz testing real understanding (not trivia).
 Return ONLY valid JSON:
 {
   "title": "Quiz Title",
@@ -1818,20 +1838,31 @@ Return ONLY valid JSON:
 }
 Write in ${langMeta.name} (${langMeta.nativeName}), matching ${course.level} difficulty.`;
 
-      const { data: parsed } = await generateStructuredJson({
-        sarvamModel: config.models.curriculum,
-        temperature: 0.45,
-        maxTokens: 1800,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: `Skill: ${course.skill} (${course.level})\nLessons covered:\n${lessonContext}` },
-        ],
-      });
+        const { data: parsed } = await coalesceInFlight(`quiz:${quizCacheKey}`, () =>
+          generateStructuredJson({
+            sarvamModel: config.models.curriculum,
+            temperature: 0.45,
+            maxTokens: 1600,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              {
+                role: 'user',
+                content: `Skill: ${course.skill} (${course.level})\nLessons covered:\n${lessonContext}`,
+              },
+            ],
+          })
+        );
 
-      quiz = { ...parsed, isDemo: false };
+        quiz = { ...parsed, isDemo: false };
+        await cacheSet(quizCacheKey, quiz, 60 * 60 * 24 * 7);
+      }
     }
 
-    res.json({ quiz });
+    if (req.userId && !cachedQuiz) {
+      store.incrementUserUsage(req.userId, { aiCalls: 1 });
+    }
+
+    res.json({ quiz, cached: cachedQuiz });
   } catch (err) {
     handleApiError(res, err);
   }

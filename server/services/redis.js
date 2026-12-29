@@ -126,6 +126,20 @@ export function buildTavilyCacheKey(query) {
   return `skillsaathi:tavily:v1:${hashKey(String(query || '').trim().toLowerCase())}`;
 }
 
+export function buildQuizCacheKey({ skill, level, language, lessonTitle, questionCount }) {
+  const norm = [skill, level, language, lessonTitle || 'course', questionCount || 5]
+    .map((s) => String(s || '').trim().toLowerCase())
+    .join('|');
+  return `skillsaathi:quiz:v1:${hashKey(norm)}`;
+}
+
+export function buildInterviewCacheKey({ roleTitle, difficulty, language, questionCount }) {
+  const norm = [roleTitle, difficulty, language, questionCount || 3]
+    .map((s) => String(s || '').trim().toLowerCase())
+    .join('|');
+  return `skillsaathi:interview:v1:${hashKey(norm)}`;
+}
+
 /**
  * Check Upstash Redis connectivity for readiness probes.
  */

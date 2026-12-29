@@ -86,17 +86,53 @@ async function callPatramText({ messages, temperature = 0.45, maxTokens = 2200 }
 }
 
 /**
- * Generates text using Sarvam AI first, with automatic fallback to Gemini or Patram.
+ * Compresses older tutor turns into a compact rolling summary while preserving
+ * the most recent `maxRecent` messages verbatim to cut input token usage.
+ */
+export function compressTutorHistory(history = [], maxRecent = 4) {
+  if (!Array.isArray(history) || history.length <= maxRecent) {
+    return (history || []).map((m) => ({
+      role: m.role === 'assistant' ? 'assistant' : 'user',
+      content: m.content,
+    }));
+  }
+
+  const older = history.slice(0, history.length - maxRecent);
+  const recent = history.slice(history.length - maxRecent);
+  const summaryLines = older.map((m) => {
+    const who = m.role === 'assistant' ? 'Tutor' : 'Learner';
+    const snippet = String(m.content || '').replace(/\s+/g, ' ').trim().slice(0, 110);
+    return `${who}: ${snippet}`;
+  });
+
+  return [
+    {
+      role: 'system',
+      content: `[Earlier conversation summary — ${older.length} turns]: ${summaryLines.join(' | ')}`,
+    },
+    ...recent.map((m) => ({
+      role: m.role === 'assistant' ? 'assistant' : 'user',
+      content: m.content,
+    })),
+  ];
+}
+
+/**
+ * Generates text using smart model tiering:
+ * - tier 'heavy' (default): Sarvam -> Gemini -> Patram
+ * - tier 'fast': Gemini 2.5 Flash (when configured) -> Sarvam -> Patram
  */
 export async function generateTextWithFallback({
   messages,
   sarvamModel = config.models.curriculum,
   temperature = 0.45,
   maxTokens = 2600,
+  tier = 'heavy',
 }) {
   const errors = [];
 
-  if (isSarvamConfigured()) {
+  const trySarvam = async () => {
+    if (!isSarvamConfigured()) return null;
     try {
       const res = await providerBreakers.sarvam.execute(() =>
         withRetry(
@@ -115,10 +151,12 @@ export async function generateTextWithFallback({
     } catch (err) {
       recordAiCall('sarvam', { ok: false });
       errors.push(`Sarvam: ${err.message}`);
+      return null;
     }
-  }
+  };
 
-  if (isGeminiConfigured()) {
+  const tryGemini = async () => {
+    if (!isGeminiConfigured()) return null;
     try {
       const res = await providerBreakers.gemini.execute(() =>
         withRetry(() => callGeminiText({ messages, temperature, maxTokens }), {
@@ -131,10 +169,12 @@ export async function generateTextWithFallback({
     } catch (err) {
       recordAiCall('gemini', { ok: false });
       errors.push(`Gemini: ${err.message}`);
+      return null;
     }
-  }
+  };
 
-  if (isPatramConfigured()) {
+  const tryPatram = async () => {
+    if (!isPatramConfigured()) return null;
     try {
       const res = await providerBreakers.patram.execute(() =>
         withRetry(() => callPatramText({ messages, temperature, maxTokens }), {
@@ -147,7 +187,14 @@ export async function generateTextWithFallback({
     } catch (err) {
       recordAiCall('patram', { ok: false });
       errors.push(`Patram: ${err.message}`);
+      return null;
     }
+  };
+
+  const order = tier === 'fast' ? [tryGemini, trySarvam, tryPatram] : [trySarvam, tryGemini, tryPatram];
+  for (const attempt of order) {
+    const res = await attempt();
+    if (res) return res;
   }
 
   const err = new Error(
@@ -165,12 +212,14 @@ export async function generateStructuredJson({
   sarvamModel = config.models.curriculum,
   temperature = 0.4,
   maxTokens = 2400,
+  tier = 'heavy',
 }) {
   const first = await generateTextWithFallback({
     messages,
     sarvamModel,
     temperature,
     maxTokens,
+    tier,
   });
 
   try {
@@ -187,6 +236,7 @@ export async function generateStructuredJson({
       sarvamModel,
       temperature: 0.1,
       maxTokens,
+      tier: 'fast',
     });
     return { data: extractJson(repair.content), model: repair.model };
   }
