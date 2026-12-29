@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Award,
   BookOpen,
+  Brain,
   Briefcase,
   CheckCircle2,
   Clock,
@@ -49,6 +50,7 @@ export default function DashboardView({
   onOpenQuiz,
   onOpenInterview,
   onOpenPractice,
+  onOpenAptitude,
   onOpenFlashcards,
   onOpenAccount,
 }) {
@@ -159,6 +161,14 @@ export default function DashboardView({
           >
             <Code2 className="w-4 h-4" />
             Coding Practice
+          </button>
+          <button
+            type="button"
+            onClick={onOpenAptitude}
+            className="tactile-btn bg-yellow text-ink px-4 py-2.5 text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Brain className="w-4 h-4" />
+            Aptitude Test
           </button>
           <button
             type="button"

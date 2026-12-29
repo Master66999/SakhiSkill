@@ -94,6 +94,17 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
+  getAptitudeQuestions: ({ category = 'All', count = 15 } = {}) =>
+    request(
+      `/aptitude/questions?category=${encodeURIComponent(category)}&count=${encodeURIComponent(count)}`
+    ),
+  getAptitudeHistory: () => request('/aptitude/history'),
+  submitAptitudeTest: (payload) =>
+    request('/aptitude/submit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
 
   getState: () => request('/state'),
   getHealth: () => request('/health'),

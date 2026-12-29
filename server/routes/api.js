@@ -3,6 +3,12 @@ import express from 'express';
 import multer from 'multer';
 import { getProblemById, listProblems } from '../services/codingBank.js';
 import {
+  APTITUDE_CATEGORIES,
+  APTITUDE_QUESTIONS,
+  getAptitudeQuestions,
+  gradeAptitudeAttempt,
+} from '../services/aptitudeBank.js';
+import {
   config,
   getLanguageMeta,
   isGeminiConfigured,
@@ -40,6 +46,7 @@ import {
   checkRedisHealth,
 } from '../services/redis.js';
 import { searchGroundingContext } from '../services/tavily.js';
+import { buildReferenceLinks, mergeReferenceSources } from '../services/referenceLinks.js';
 import { coalesceInFlight } from '../services/resilience.js';
 import { isSupabaseConfigured } from '../db/supabaseStore.js';
 import {
@@ -1010,6 +1017,69 @@ router.post('/practice/run', (req, res) => {
   }
 });
 
+// ---------------- Placement Aptitude & Reasoning Test Environment ----------------
+
+router.get('/aptitude/questions', (req, res) => {
+  const category = req.query.category ? String(req.query.category) : 'All';
+  const count = Math.min(30, Math.max(5, Number(req.query.count) || 15));
+  const rawQuestions = getAptitudeQuestions({ category, count });
+
+  // Strip correctIndex and explanation so answers cannot be inspected during an exam
+  const questions = rawQuestions.map(({ correctIndex: _c, explanation: _e, ...safe }) => safe);
+  return res.json({
+    questions,
+    categories: APTITUDE_CATEGORIES,
+    totalBankCount: APTITUDE_QUESTIONS.length,
+  });
+});
+
+router.get('/aptitude/history', (req, res) => {
+  return res.json({
+    attempts: store.listAptitudeAttempts(req.sessionId),
+    categories: APTITUDE_CATEGORIES,
+    totalBankCount: APTITUDE_QUESTIONS.length,
+  });
+});
+
+router.post('/aptitude/submit', (req, res) => {
+  try {
+    const mode = String(req.body?.mode || 'mock') === 'practice' ? 'practice' : 'mock';
+    const category = String(req.body?.category || 'All');
+    const questionIds = Array.isArray(req.body?.questionIds) ? req.body.questionIds : [];
+    const answers = Array.isArray(req.body?.answers) ? req.body.answers : [];
+    const timeTakenSeconds = Number(req.body?.timeTakenSeconds) || 0;
+
+    if (questionIds.length === 0 || questionIds.length > 50) {
+      return res.status(400).json({ error: 'Invalid questionIds list.' });
+    }
+
+    const graded = gradeAptitudeAttempt({ questionIds, answers });
+    const attempt = store.saveAptitudeAttempt(req.sessionId, {
+      mode,
+      category,
+      score: graded.score,
+      total: graded.total,
+      percentage: graded.percentage,
+      timeTakenSeconds,
+      sectionBreakdown: graded.sectionBreakdown,
+    });
+
+    store.trackEvent(req.userId || req.sessionId, 'aptitude_test_submitted', {
+      mode,
+      category,
+      percentage: graded.percentage,
+    });
+
+    return res.status(201).json({
+      attempt,
+      ...graded,
+      history: store.listAptitudeAttempts(req.sessionId),
+    });
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
 // ---------------- Notes / Syllabus to Quest ----------------
 
 router.post('/courses/from-notes', courseGenLimiter, async (req, res) => {
@@ -1317,33 +1387,33 @@ router.post('/courses/:courseId/lessons/:lessonId/generate', lessonGenLimiter, a
           ? `Explain concepts in natural code-mixed ${langMeta.name} + English (everyday conversational tone with relatable Indian analogies like UPI, cricket, or local shops), keeping technical keywords in English.`
           : `Write in ${langMeta.name} (${langMeta.nativeName}), keeping technical keywords accurate.`;
 
-      const systemPrompt = `You are SkillSaathi, a warm, crystal-clear personal tutor. Create an interactive lesson.
+      const systemPrompt = `You are SkillSaathi, a warm, crystal-clear personal tutor. Create a comprehensive, in-depth interactive lesson.
 Return ONLY valid JSON with this exact schema:
 {
-  "objectives": ["Concise objective 1", "Concise objective 2", "Concise objective 3"],
-  "explanation": "Clear, structured multi-paragraph explanation in simple language tailored to ${course.level} learners, with real-world intuition.",
+  "objectives": ["Objective 1", "Objective 2", "Objective 3", "Objective 4"],
+  "explanation": "Rich, thorough 4-5 paragraph explanation tailored to ${course.level} learners covering: (1) core intuition & why it matters, (2) step-by-step mechanics, (3) real-world production use cases, and (4) common pitfalls to avoid.",
   "examples": [
     {
       "title": "Practical example title",
-      "description": "What this shows and why it matters",
-      "code": "Optional code/formula/worked steps snippet (empty string if non-technical)"
+      "description": "Detailed walkthrough of what this shows and why it matters",
+      "code": "Working code/formula/worked steps snippet (empty string if non-technical)"
     }
   ],
-  "keyTakeaways": ["string", "string", "string"],
+  "keyTakeaways": ["string", "string", "string", "string"],
   "exercise": {
     "prompt": "Hands-on exercise the learner can type an answer or snippet for",
     "hint": "Helpful nudge without giving away the answer"
   },
   "knowledgeCheck": [
     {
-      "question": "Short concept check MCQ",
+      "question": "Concept check MCQ",
       "options": ["Option A", "Option B", "Option C", "Option D"],
       "correctIndex": 0,
       "explanation": "Why this option is correct"
     }
   ]
 }
-Include exactly 3 concise learning objectives, 3 key takeaways, 2 knowledgeCheck questions, and 1-2 rich practical examples.
+Include 4 learning objectives, 4 key takeaways, 3 knowledgeCheck questions, and 2-3 rich practical examples with clear code or worked steps.
 ${styleInstruction}`;
 
       const userPrompt = `Course Skill: ${course.skill}
@@ -1362,7 +1432,7 @@ Language: ${langMeta.name} (${langMeta.code})${
           generateStructuredJson({
             sarvamModel: config.models.curriculum,
             temperature: 0.45,
-            maxTokens: 2600,
+            maxTokens: 3200,
             messages: [
               { role: 'system', content: systemPrompt },
               { role: 'user', content: userPrompt },
@@ -1370,9 +1440,14 @@ Language: ${langMeta.name} (${langMeta.code})${
           })
       );
 
+      const fallbackLinks = buildReferenceLinks({
+        skill: course.skill,
+        lessonTitle: found.lesson.title,
+      });
+
       content = {
         ...parsed,
-        sources: grounding.sources,
+        sources: mergeReferenceSources(grounding.sources, fallbackLinks),
         style: targetStyle,
         isDemo: false,
       };

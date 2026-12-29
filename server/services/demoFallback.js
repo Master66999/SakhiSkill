@@ -1,4 +1,5 @@
 import { getLanguageMeta } from '../config.js';
+import { buildReferenceLinks } from './referenceLinks.js';
 
 /**
  * Clearly labelled Demo Mode generators used ONLY when SARVAM_API_KEY is not configured.
@@ -76,19 +77,21 @@ export function buildDemoLesson({ course, lesson, language }) {
       ? [
           `${lesson.title} की मूल अवधारणा को सरल शब्दों में समझना`,
           `${skill} में एक व्यावहारिक उदाहरण को लागू करना`,
+          `सामान्य गलतियों (common pitfalls) से बचना सीखना`,
           `अभ्यास प्रश्न और त्वरित क्विज़ हल करना`,
         ]
       : [
-          `Understand the core intuition behind ${lesson.title}`,
-          `Apply ${skill} concepts through a realistic worked example`,
-          `Verify mastery with a hands-on exercise and quick knowledge check`,
+          `Understand the core intuition and real-world purpose behind ${lesson.title}`,
+          `Trace step-by-step how ${skill} handles inputs, edge cases, and outputs`,
+          `Apply ${lesson.title} across multiple worked examples without guesswork`,
+          `Avoid common beginner mistakes and verify mastery with practice`,
         ],
     explanation: isHindi
-      ? `[Demo Mode — लाइव Sarvam LLM के लिए .env में SARVAM_API_KEY जोड़ें]\n\n${lesson.title} (${course.level} स्तर) में हम सीखते हैं कि ${skill} वास्तविक समस्याओं को कैसे हल करता है। किसी भी जटिल नियम को रटने के बजाय, छोटे चरणों में काम करके तुरंत परिणाम देखना सबसे तेज़ तरीका है।\n\nजब आप ${course.goal} के लिए ${skill} का उपयोग करते हैं, तो स्पष्ट इनपुट, सही तर्क और छोटे परीक्षण आपको आत्मविश्वास देते हैं।`
-      : `[Demo Mode — Add SARVAM_API_KEY in .env for live Sarvam-105B generation]\n\nIn "${lesson.title}", we focus on building practical fluency in ${skill} at a ${course.level} level. Instead of memorizing abstract theory, great practitioners break a problem into small, testable steps.\n\nKeep your learning goal ("${course.goal}") in mind: every concept here maps directly to how teams use ${skill} in real projects. Read the example below carefully, then test yourself in the hands-on exercise.`,
+      ? `[Demo Mode — लाइव Sarvam LLM के लिए .env में SARVAM_API_KEY जोड़ें]\n\n1. मूल विचार (Intuition): ${lesson.title} (${course.level} स्तर) में हम सीखते हैं कि ${skill} वास्तविक समस्याओं को कैसे हल करता है। किसी भी नियम को रटने के बजाय, छोटे चरणों में काम करके तुरंत परिणाम देखना सबसे तेज़ तरीका है।\n\n2. चरण-दर-चरण कार्यप्रणाली: जब आप ${course.goal} के लिए ${skill} का उपयोग करते हैं, तो पहले इनपुट को स्पष्ट करें, फिर मुख्य नियम लागू करें, और अंत में आउटपुट की जाँच करें।\n\n3. सामान्य गलतियाँ: जल्दबाजी में बिना टेस्ट किए आगे बढ़ना या किनारे के मामलों (edge cases) को नज़रअंदाज़ करना सबसे आम गलती है। नीचे दिए गए उदाहरणों और संदर्भ लिंक से गहराई से अभ्यास करें।`
+      : `[Demo Mode — Add SARVAM_API_KEY in .env for live Sarvam-105B generation]\n\n1. Core Intuition: In "${lesson.title}", we build practical fluency in ${skill} at a ${course.level} level. Instead of memorizing abstract rules, strong practitioners understand *why* a pattern works and when to choose it.\n\n2. Step-by-Step Mechanics: Keep your learning goal ("${course.goal}") in focus. Break the task into three repeatable stages: (a) define the exact input and constraints, (b) apply the core ${skill} transformation cleanly, and (c) verify the output on both normal and edge-case inputs.\n\n3. Real-World Context: In production teams, ${lesson.title} is rarely used in isolation—it connects directly to performance, readability, and reliability.\n\n4. Common Pitfalls to Avoid: Beginners often skip boundary checks (empty inputs, zero values, unexpected types) or overcomplicate the first solution. Start simple, test early, and explore the reference links below for deeper study.`,
     examples: [
       {
-        title: `Practical Example: Applying ${lesson.title}`,
+        title: `Example 1: Core Pattern in ${lesson.title}`,
         description: `Notice how each step transforms the input cleanly and stays easy to verify.`,
         code:
           skill.toLowerCase().includes('sql')
@@ -97,12 +100,24 @@ export function buildDemoLesson({ course, lesson, language }) {
               ? `def calculate_streak(days_completed):\n    streak = 0\n    for done in reversed(days_completed):\n        if not done:\n            break\n        streak += 1\n    return streak\n\nprint(calculate_streak([True, False, True, True]))  # 2`
               : `Step 1: Define the goal clearly -> "${course.goal}"\nStep 2: Break into 1 small verifiable action\nStep 3: Test with sample input and inspect the result`,
       },
+      {
+        title: `Example 2: Handling Edge Cases & Trade-offs`,
+        description: `Production-ready work always checks empty, boundary, or invalid inputs before returning.`,
+        code:
+          skill.toLowerCase().includes('sql')
+            ? `SELECT COALESCE(category, 'Uncategorized') AS category,\n       ROUND(AVG(score), 1) AS avg_score\nFROM quiz_attempts\nGROUP BY category;`
+            : skill.toLowerCase().includes('python')
+              ? `def safe_average(scores):\n    if not scores:\n        return 0.0\n    return round(sum(scores) / len(scores), 2)\n\nprint(safe_average([]))        # 0.0\nprint(safe_average([85, 92]))  # 88.5`
+              : `Input Check -> Guard against empty/invalid state\nCore Action -> Execute minimal clean logic\nVerification -> Confirm output matches expected contract`,
+      },
     ],
     keyTakeaways: [
       `Start with a clear small input and verify output early.`,
       `Connect every ${skill} rule to a concrete real-world use case.`,
-      `Practice daily for ${course.dailyMinutes} minutes to lock in recall.`,
+      `Always test boundary and empty edge cases before moving on.`,
+      `Practice daily for ${course.dailyMinutes} minutes and review the reference links below.`,
     ],
+    sources: buildReferenceLinks({ skill, lessonTitle: lesson.title }),
     exercise: {
       prompt: `In your own words (or short snippet), explain how you would apply "${lesson.title}" in ${skill} to make progress toward "${course.goal}".`,
       hint: `Mention the input, the core step/rule, and how you would check that the result is right.`,

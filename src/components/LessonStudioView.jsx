@@ -526,10 +526,12 @@ export default function LessonStudioView({
                     />
                   )}
 
-                  {/* Tavily Verified Sources */}
+                  {/* Reference Links for Further Study */}
                   {Array.isArray(currentContent.sources) && currentContent.sources.length > 0 && (
-                    <div className="rounded-2xl bg-[#F6F7FC] border-2 border-ink p-3.5 space-y-1.5">
-                      <div className="text-xs font-extrabold text-ink">Verified Reference Sources</div>
+                    <div className="rounded-2xl bg-[#F6F7FC] border-2 border-ink p-4 space-y-2">
+                      <div className="text-xs font-extrabold text-ink">
+                        Reference Links for Further Study
+                      </div>
                       <div className="flex flex-wrap gap-2">
                         {currentContent.sources.map((src, i) => (
                           <a
@@ -537,10 +539,15 @@ export default function LessonStudioView({
                             href={src.url}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex items-center gap-1 rounded-full bg-surface border border-ink px-2.5 py-1 text-[11px] font-bold text-violet hover:underline"
+                            className="inline-flex items-center gap-1.5 rounded-full bg-surface border-2 border-ink px-3 py-1.5 text-xs font-bold text-violet hover:bg-yellow/40 hover:text-ink transition-colors"
                           >
-                            {src.title}
-                            <ExternalLink className="w-3 h-3" />
+                            {src.kind && (
+                              <span className="px-1.5 py-0.5 rounded-full bg-sky text-ink text-[10px] font-extrabold">
+                                {src.kind}
+                              </span>
+                            )}
+                            <span>{src.title}</span>
+                            <ExternalLink className="w-3 h-3 shrink-0" />
                           </a>
                         ))}
                       </div>

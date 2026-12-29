@@ -630,3 +630,103 @@ test('AI Efficiency: cache key normalization & tutor history compression', () =>
   assert.ok(compressed[0].content.includes('6 turns'));
   assert.equal(compressed[4].content, 'Message number 10 discussing caching and rate limits');
 });
+
+test('Placement Aptitude & Reasoning: question bank, no answer leakage, grading, and history', async (t) => {
+  const { server, baseUrl } = await startTestServer();
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+
+  const stateRes = await fetch(`${baseUrl}/api/state`);
+  const sidCookie = (stateRes.headers.get('set-cookie') || '').split(';')[0];
+
+  // 1. Fetch 10 balanced placement questions
+  const qRes = await fetch(`${baseUrl}/api/aptitude/questions?category=All&count=10`, {
+    headers: sidCookie ? { Cookie: sidCookie } : {},
+  });
+  assert.equal(qRes.status, 200);
+  const qBody = await qRes.json();
+  assert.equal(qBody.questions.length, 10);
+  assert.ok(qBody.totalBankCount >= 50);
+
+  // Verify answers are NOT leaked during the exam
+  for (const q of qBody.questions) {
+    assert.equal(q.correctIndex, undefined);
+    assert.equal(q.explanation, undefined);
+  }
+
+  // 2. Submit test
+  const subRes = await fetch(`${baseUrl}/api/aptitude/submit`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(sidCookie ? { Cookie: sidCookie } : {}),
+    },
+    body: JSON.stringify({
+      mode: 'mock',
+      category: 'All',
+      questionIds: qBody.questions.map((q) => q.id),
+      answers: qBody.questions.map(() => 0),
+      timeTakenSeconds: 320,
+    }),
+  });
+  assert.equal(subRes.status, 201);
+  const subBody = await subRes.json();
+  assert.equal(subBody.total, 10);
+  assert.ok(Array.isArray(subBody.sectionBreakdown) && subBody.sectionBreakdown.length >= 3);
+  assert.ok(subBody.details[0].explanation);
+
+  // 3. History persisted
+  const histRes = await fetch(`${baseUrl}/api/aptitude/history`, {
+    headers: sidCookie ? { Cookie: sidCookie } : {},
+  });
+  assert.equal(histRes.status, 200);
+  const histBody = await histRes.json();
+  assert.ok(histBody.attempts.some((a) => a.id === subBody.attempt.id));
+});
+
+test('Rich lesson content & reference links: every step returns deep content and study URLs', async (t) => {
+  const { server, baseUrl } = await startTestServer();
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+
+  const stateRes = await fetch(`${baseUrl}/api/state`);
+  const sidCookie = (stateRes.headers.get('set-cookie') || '').split(';')[0];
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(sidCookie ? { Cookie: sidCookie } : {}),
+  };
+
+  const courseRes = await fetch(`${baseUrl}/api/courses/generate`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      skill: 'Python',
+      level: 'Beginner',
+      goal: 'Automate daily tasks',
+      dailyMinutes: 25,
+      language: 'en-IN',
+    }),
+  });
+  assert.equal(courseRes.status, 201);
+  const { course } = await courseRes.json();
+  const lessonId = course.modules[0].lessons[0].id;
+
+  const lessonRes = await fetch(
+    `${baseUrl}/api/courses/${course.id}/lessons/${lessonId}/generate`,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ language: 'en-IN' }),
+    }
+  );
+  assert.equal(lessonRes.status, 200);
+  const { content } = await lessonRes.json();
+
+  assert.ok(content.objectives.length >= 4);
+  assert.ok(content.examples.length >= 2);
+  assert.ok(content.keyTakeaways.length >= 4);
+  assert.ok(content.explanation.length >= 300);
+  assert.ok(Array.isArray(content.sources) && content.sources.length >= 3);
+  for (const src of content.sources) {
+    assert.ok(src.url.startsWith('https://'));
+    assert.ok(src.title.length > 0);
+  }
+});

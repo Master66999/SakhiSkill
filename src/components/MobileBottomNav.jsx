@@ -1,13 +1,13 @@
 import React from 'react';
-import { BookOpen, Briefcase, Code2, LayoutDashboard, MessageSquare, Trophy } from 'lucide-react';
+import { BookOpen, Brain, Briefcase, Code2, LayoutDashboard, MessageSquare, Trophy } from 'lucide-react';
 
 const MOBILE_TABS = [
   { id: 'dashboard', label: 'Home', icon: LayoutDashboard },
   { id: 'learn', label: 'Learn', icon: BookOpen },
   { id: 'practice', label: 'Code', icon: Code2 },
+  { id: 'aptitude', label: 'Aptitude', icon: Brain },
   { id: 'interview', label: 'Interview', icon: Briefcase },
   { id: 'tutor', label: 'Tutor', icon: MessageSquare },
-  { id: 'quiz', label: 'Quiz', icon: Trophy },
 ];
 
 export default function MobileBottomNav({ activeTab, onSelectTab }) {

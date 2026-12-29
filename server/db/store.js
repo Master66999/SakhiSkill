@@ -223,6 +223,20 @@ db.exec(`
     UNIQUE (session_id, problem_id)
   );
   CREATE INDEX IF NOT EXISTS idx_practice_session ON practice_submissions(session_id, all_passed);
+
+  CREATE TABLE IF NOT EXISTS aptitude_attempts (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    category TEXT NOT NULL,
+    score INTEGER NOT NULL,
+    total INTEGER NOT NULL,
+    percentage INTEGER NOT NULL,
+    time_taken_seconds INTEGER NOT NULL DEFAULT 0,
+    section_breakdown_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_aptitude_session ON aptitude_attempts(session_id, created_at);
 `);
 
 for (const colSql of [
@@ -1378,4 +1392,56 @@ export function listPracticeSubmissions(sessionId) {
     };
   }
   return map;
+}
+
+export function saveAptitudeAttempt(
+  sessionId,
+  { mode, category, score, total, percentage, timeTakenSeconds, sectionBreakdown }
+) {
+  const id = uid('apt');
+  const createdAt = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO aptitude_attempts
+      (id, session_id, mode, category, score, total, percentage, time_taken_seconds, section_breakdown_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id,
+    sessionId,
+    mode,
+    category,
+    score,
+    total,
+    percentage,
+    Math.max(0, Math.round(Number(timeTakenSeconds) || 0)),
+    JSON.stringify(sectionBreakdown || []),
+    createdAt
+  );
+  return {
+    id,
+    mode,
+    category,
+    score,
+    total,
+    percentage,
+    timeTakenSeconds: Math.max(0, Math.round(Number(timeTakenSeconds) || 0)),
+    sectionBreakdown: sectionBreakdown || [],
+    createdAt,
+  };
+}
+
+export function listAptitudeAttempts(sessionId) {
+  return db
+    .prepare('SELECT * FROM aptitude_attempts WHERE session_id = ? ORDER BY created_at DESC LIMIT 20')
+    .all(sessionId)
+    .map((r) => ({
+      id: r.id,
+      mode: r.mode,
+      category: r.category,
+      score: Number(r.score),
+      total: Number(r.total),
+      percentage: Number(r.percentage),
+      timeTakenSeconds: Number(r.time_taken_seconds || 0),
+      sectionBreakdown: JSON.parse(r.section_breakdown_json || '[]'),
+      createdAt: r.created_at,
+    }));
 }

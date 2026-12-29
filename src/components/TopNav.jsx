@@ -6,6 +6,7 @@ const NAV_LINKS = [
   { id: 'home', label: 'Voice' },
   { id: 'learn', label: 'Learn' },
   { id: 'practice', label: 'Practice' },
+  { id: 'aptitude', label: 'Aptitude' },
   { id: 'tutor', label: 'Tutor' },
   { id: 'interview', label: 'Interview' },
   { id: 'quiz', label: 'Quiz' },
