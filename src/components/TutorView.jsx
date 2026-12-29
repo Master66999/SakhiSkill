@@ -23,6 +23,7 @@ export default function TutorView({
   const [micState, setMicState] = useState('idle'); // idle | listening | processing | speaking
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [autoSpeak, setAutoSpeak] = useState(false);
+  const [socraticMode, setSocraticMode] = useState(false);
   const [playingId, setPlayingId] = useState(null);
   const [notice, setNotice] = useState('');
   const [streamingText, setStreamingText] = useState('');
@@ -105,6 +106,7 @@ export default function TutorView({
           lessonId: currentLesson?.id || null,
           message: clean,
           language,
+          mode: socraticMode ? 'socratic' : 'standard',
         },
         {
           onToken: (delta) => setStreamingText((prev) => prev + delta),
@@ -261,10 +263,23 @@ export default function TutorView({
     <div className="space-y-5 pb-10">
       {/* Header + Central Voice Control */}
       <div className="tactile-card-lg bg-surface p-5 sm:p-6 flex flex-col md:flex-row items-center justify-between gap-5">
-        <div className="text-center md:text-left space-y-1">
-          <span className="inline-block bg-sky text-ink border-3 border-ink rounded-full px-3 py-0.5 text-xs font-extrabold">
-            {course.skill} • {course.level}
-          </span>
+        <div className="text-center md:text-left space-y-1.5">
+          <div className="flex flex-wrap items-center justify-center md:justify-start gap-2">
+            <span className="inline-block bg-sky text-ink border-3 border-ink rounded-full px-3 py-0.5 text-xs font-extrabold">
+              {course.skill} • {course.level}
+            </span>
+            <button
+              type="button"
+              onClick={() => setSocraticMode((v) => !v)}
+              aria-pressed={socraticMode}
+              className={`px-3 py-0.5 rounded-full border-2 border-ink text-xs font-extrabold cursor-pointer transition-colors ${
+                socraticMode ? 'bg-yellow text-ink' : 'bg-white text-muted hover:text-ink'
+              }`}
+              title="Socratic Mode guides you with questions instead of giving away direct answers"
+            >
+              {socraticMode ? 'Socratic Mode: ON' : 'Socratic Mode: OFF'}
+            </button>
+          </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-ink">
             {currentLesson ? currentLesson.title : 'Voice AI Tutor'}
           </h1>

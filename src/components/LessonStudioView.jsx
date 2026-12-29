@@ -59,6 +59,9 @@ export default function LessonStudioView({
   const [lessonStyle, setLessonStyle] = useState('standard'); // standard | codemix
   const [feedbackSent, setFeedbackSent] = useState('');
   const [reviewNotice, setReviewNotice] = useState('');
+  const [feynmanText, setFeynmanText] = useState('');
+  const [feynmanResult, setFeynmanResult] = useState(null);
+  const [checkingFeynman, setCheckingFeynman] = useState(false);
 
   // Bulbul TTS state
   const [ttsState, setTtsState] = useState('idle'); // idle | loading | playing
@@ -93,6 +96,8 @@ export default function LessonStudioView({
     if (!course || !currentLesson) return;
     setExerciseInput(currentProgress?.exerciseSubmission || '');
     setExerciseFeedback(currentProgress?.exerciseFeedback || '');
+    setFeynmanText('');
+    setFeynmanResult(null);
     setShowHint(false);
     setMcqAnswers({});
     setTtsNotice('');
@@ -680,6 +685,81 @@ export default function LessonStudioView({
                     )}
                   </div>
                 )}
+
+                {/* Feynman Teach-Back Mode */}
+                <div className="rounded-2xl border-3 border-ink bg-sky/20 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-sm font-extrabold text-ink">
+                      Feynman Teach-Back (Explain like I&apos;m 12)
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-yellow border-2 border-ink text-[11px] font-extrabold">
+                      Active Recall
+                    </span>
+                  </div>
+                  <p className="text-xs font-bold text-muted">
+                    Explain &ldquo;{currentLesson.title}&rdquo; in plain, jargon-free words. The AI student will spot any gaps!
+                  </p>
+                  <textarea
+                    rows={3}
+                    value={feynmanText}
+                    onChange={(e) => setFeynmanText(e.target.value)}
+                    placeholder="In simple words, this works because..."
+                    className="tactile-input w-full p-3 text-sm font-semibold bg-white"
+                  />
+                  <button
+                    type="button"
+                    disabled={checkingFeynman || feynmanText.trim().length < 10}
+                    onClick={async () => {
+                      setCheckingFeynman(true);
+                      try {
+                        const res = await api.feynmanTeachBack(currentLesson.id, {
+                          courseId: course.id,
+                          explanation: feynmanText.trim(),
+                          language,
+                        });
+                        setFeynmanResult(res.result);
+                      } catch (err) {
+                        setFeynmanResult({ error: err.message });
+                      } finally {
+                        setCheckingFeynman(false);
+                      }
+                    }}
+                    className="tactile-btn bg-yellow text-ink px-4 py-2 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    {checkingFeynman && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    Test My Explanation
+                  </button>
+
+                  {feynmanResult && (
+                    <div className="rounded-xl border-2 border-ink bg-white p-3.5 text-xs space-y-1.5">
+                      {feynmanResult.error ? (
+                        <p className="font-bold text-pink">{feynmanResult.error}</p>
+                      ) : (
+                        <>
+                          <div className="flex items-center justify-between">
+                            <span className="font-extrabold text-ink">{feynmanResult.praise}</span>
+                            <span className="px-2 py-0.5 rounded-full bg-green border-2 border-ink font-extrabold">
+                              Clarity: {feynmanResult.clarityScore}/10
+                            </span>
+                          </div>
+                          {feynmanResult.jargonFlags?.length > 0 && (
+                            <p className="text-muted font-bold">
+                              Jargon to simplify: {feynmanResult.jargonFlags.join(', ')}
+                            </p>
+                          )}
+                          {feynmanResult.missingLinks?.length > 0 && (
+                            <p className="text-muted font-bold">
+                              Missing step: {feynmanResult.missingLinks.join(' ')}
+                            </p>
+                          )}
+                          <p className="font-extrabold text-violet">
+                            Student asks: {feynmanResult.followUpQuestion}
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
 
                 {/* Quick Knowledge Check */}
                 {(currentContent.knowledgeCheck || []).length > 0 && (

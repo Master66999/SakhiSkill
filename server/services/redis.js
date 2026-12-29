@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { config, isUpstashConfigured } from '../config.js';
+import { recordCacheHit, recordCacheMiss, recordCacheSet } from './metrics.js';
 
 const memoryCache = new Map();
 
@@ -47,21 +48,32 @@ export async function cacheGet(key) {
   try {
     if (isUpstashConfigured()) {
       const raw = await upstashCommand(['GET', key]);
-      return raw ? JSON.parse(raw) : null;
+      if (raw) {
+        recordCacheHit();
+        return JSON.parse(raw);
+      }
+      recordCacheMiss();
+      return null;
     }
   } catch (err) {
     console.warn(`[Redis cacheGet fallback] ${err.message}`);
   }
   const entry = memoryCache.get(key);
-  if (!entry) return null;
-  if (Date.now() > entry.expiresAt) {
-    memoryCache.delete(key);
+  if (!entry) {
+    recordCacheMiss();
     return null;
   }
+  if (Date.now() > entry.expiresAt) {
+    memoryCache.delete(key);
+    recordCacheMiss();
+    return null;
+  }
+  recordCacheHit();
   return entry.value;
 }
 
 export async function cacheSet(key, value, ttlSeconds = 3600) {
+  recordCacheSet();
   try {
     if (isUpstashConfigured()) {
       await upstashCommand(['SET', key, JSON.stringify(value), 'EX', String(ttlSeconds)]);
@@ -112,4 +124,19 @@ export function buildTtsCacheKey({ text, languageCode, speaker, pace }) {
 
 export function buildTavilyCacheKey(query) {
   return `skillsaathi:tavily:v1:${hashKey(String(query || '').trim().toLowerCase())}`;
+}
+
+/**
+ * Check Upstash Redis connectivity for readiness probes.
+ */
+export async function checkRedisHealth() {
+  if (!isUpstashConfigured()) {
+    return { ok: true, configured: false, mode: 'memory' };
+  }
+  try {
+    const pong = await upstashCommand(['PING']);
+    return { ok: pong === 'PONG' || Boolean(pong), configured: true, mode: 'upstash' };
+  } catch (err) {
+    return { ok: false, configured: true, mode: 'upstash', error: err.message };
+  }
 }

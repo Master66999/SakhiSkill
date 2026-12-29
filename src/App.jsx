@@ -3,6 +3,12 @@ import { AlertCircle, Loader2 } from 'lucide-react';
 import { api } from './api/client.js';
 import { ensureScriptFont } from './utils/fonts.js';
 import TopNav from './components/TopNav.jsx';
+import LoginView from './components/LoginView.jsx';
+import DashboardView from './components/DashboardView.jsx';
+import AccountModal from './components/AccountModal.jsx';
+import AdminConsoleView from './components/AdminConsoleView.jsx';
+import InterviewView from './components/InterviewView.jsx';
+import FlashcardsModal from './components/FlashcardsModal.jsx';
 import HomeView from './components/HomeView.jsx';
 import CourseBuilderView from './components/CourseBuilderView.jsx';
 import LessonStudioView from './components/LessonStudioView.jsx';
@@ -10,24 +16,73 @@ import TutorView from './components/TutorView.jsx';
 import QuizArenaView from './components/QuizArenaView.jsx';
 
 export default function App() {
+  const [user, setUser] = useState(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [healthInfo, setHealthInfo] = useState({ languages: [] });
   const [state, setState] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const [activeTab, setActiveTab] = useState('home'); // home | learn | tutor | quiz | builder
+  const [activeTab, setActiveTab] = useState('dashboard'); // dashboard | home | learn | tutor | quiz | builder
   const [activeCourseId, setActiveCourseId] = useState(null);
   const [activeLessonId, setActiveLessonId] = useState(null);
   const [language, setLanguage] = useState('en-IN');
   const [prefilledSkill, setPrefilledSkill] = useState('');
   const [isGeneratingCourse, setIsGeneratingCourse] = useState(false);
   const [builderError, setBuilderError] = useState('');
+  const [showAccountModal, setShowAccountModal] = useState(false);
+  const [showFlashcardsModal, setShowFlashcardsModal] = useState(false);
 
   useEffect(() => {
-    refreshState();
+    bootstrapSession();
   }, []);
 
   useEffect(() => {
     ensureScriptFont(language);
   }, [language]);
+
+  async function bootstrapSession() {
+    setLoading(true);
+    try {
+      const [authRes, healthRes] = await Promise.all([
+        api.getAuthMe(),
+        api.getHealth().catch(() => ({ languages: [] })),
+      ]);
+      setHealthInfo(healthRes || { languages: [] });
+      if (authRes?.authenticated && authRes.user) {
+        setUser(authRes.user);
+        setLanguage(authRes.user.preferredLanguage || 'en-IN');
+        await refreshState();
+      } else {
+        setUser(null);
+        setLoading(false);
+      }
+      setLoadError('');
+    } catch (err) {
+      setLoadError(err.message);
+      setLoading(false);
+    } finally {
+      setAuthChecked(true);
+    }
+  }
+
+  async function handleAuthenticated(loggedInUser) {
+    setUser(loggedInUser);
+    setLanguage(loggedInUser?.preferredLanguage || 'en-IN');
+    setActiveCourseId(null);
+    setActiveLessonId(null);
+    setActiveTab('dashboard');
+    setLoading(true);
+    await refreshState();
+  }
+
+  async function handleLogout() {
+    await api.logout().catch(() => {});
+    setUser(null);
+    setState(null);
+    setActiveCourseId(null);
+    setActiveLessonId(null);
+    setActiveTab('dashboard');
+  }
 
   async function refreshState() {
     try {
@@ -63,7 +118,9 @@ export default function App() {
     setIsGeneratingCourse(true);
     setBuilderError('');
     try {
-      const res = await api.generateCourse(payload);
+      const res = payload?.notes
+        ? await api.generateCourseFromNotes(payload)
+        : await api.generateCourse(payload);
       await refreshState();
       setActiveCourseId(res.course.id);
       setLanguage(res.course.language);
@@ -133,7 +190,7 @@ export default function App() {
     }));
   }
 
-  if (loading) {
+  if (loading || !authChecked) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-violet text-white">
         <div className="tactile-card px-8 py-6 text-center space-y-3 text-ink">
@@ -141,6 +198,16 @@ export default function App() {
           <p className="text-sm font-bold">Loading SkillSaathi...</p>
         </div>
       </div>
+    );
+  }
+
+  if (!user && !loadError) {
+    return (
+      <LoginView
+        languages={healthInfo.languages || []}
+        defaultLanguage={language}
+        onAuthenticated={handleAuthenticated}
+      />
     );
   }
 
@@ -153,7 +220,7 @@ export default function App() {
           <p className="text-sm text-muted">{loadError || 'Unable to reach SkillSaathi API.'}</p>
           <button
             type="button"
-            onClick={refreshState}
+            onClick={bootstrapSession}
             className="tactile-btn bg-yellow text-ink px-6 py-2.5 text-sm font-extrabold cursor-pointer"
           >
             Retry
@@ -169,15 +236,40 @@ export default function App() {
   return (
     <div className="min-h-screen bg-violet flex flex-col">
       <TopNav
-        activeTab={activeTab === 'builder' ? 'home' : activeTab}
+        activeTab={activeTab === 'builder' ? 'dashboard' : activeTab}
         onSelectTab={setActiveTab}
         languages={state.languages}
         language={language}
         onChangeLanguage={handleChangeLanguage}
         sarvamConfigured={state.sarvamConfigured}
+        user={user}
+        onLogout={handleLogout}
+        onOpenAccount={() => setShowAccountModal(true)}
       />
 
       <main className="flex-1 w-full">
+        {activeTab === 'dashboard' && (
+          <DashboardView
+            user={user}
+            state={state}
+            activeCourse={activeCourse}
+            onStartQuest={handleStartQuest}
+            onContinueLesson={handleOpenCourse}
+            onSelectCourse={handleSelectCourse}
+            onOpenTutor={() => setActiveTab('tutor')}
+            onOpenQuiz={() => setActiveTab('quiz')}
+            onOpenInterview={() => setActiveTab('interview')}
+            onOpenFlashcards={() => setShowFlashcardsModal(true)}
+            onOpenAccount={() => setShowAccountModal(true)}
+          />
+        )}
+
+        {activeTab === 'interview' && (
+          <InterviewView language={language} sarvamConfigured={state.sarvamConfigured} />
+        )}
+
+        {activeTab === 'admin' && user?.role === 'admin' && <AdminConsoleView />}
+
         {activeTab === 'home' && (
           <HomeView
             state={state}
@@ -259,6 +351,27 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {showAccountModal && (
+        <AccountModal
+          user={user}
+          onClose={() => setShowAccountModal(false)}
+          onUserUpdated={(updated) => setUser(updated)}
+          onAccountDeleted={() => {
+            setShowAccountModal(false);
+            setUser(null);
+            setState(null);
+            setActiveTab('dashboard');
+          }}
+        />
+      )}
+
+      {showFlashcardsModal && (
+        <FlashcardsModal
+          onClose={() => setShowFlashcardsModal(false)}
+          onReviewed={refreshState}
+        />
+      )}
     </div>
   );
 }

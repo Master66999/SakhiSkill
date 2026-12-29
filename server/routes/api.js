@@ -11,6 +11,8 @@ import {
   SUPPORTED_LANGUAGES,
 } from '../config.js';
 import { createRateLimiter } from '../middleware/rateLimit.js';
+import { idempotencyMiddleware } from '../middleware/idempotency.js';
+import { clearAuthCookie, setAuthCookie } from '../middleware/session.js';
 import {
   SarvamApiError,
   synthesizeSpeech,
@@ -20,19 +22,25 @@ import {
   analyzeImageWithGemini,
   generateStructuredJson,
   generateTextWithFallback,
+  getProviderBreakerSnapshots,
   isAnyLlmConfigured,
   streamTutorText,
 } from '../services/aiProvider.js';
+import { getMetricsSnapshot, recordSttUsage, recordTtsUsage } from '../services/metrics.js';
 import {
   buildLessonCacheKey,
   buildTtsCacheKey,
   cacheGet,
   cacheSet,
+  checkRedisHealth,
 } from '../services/redis.js';
 import { searchGroundingContext } from '../services/tavily.js';
+import { coalesceInFlight } from '../services/resilience.js';
 import { isSupabaseConfigured } from '../db/supabaseStore.js';
 import {
   buildDemoCourse,
+  buildDemoInterviewEvaluation,
+  buildDemoInterviewQuestions,
   buildDemoLesson,
   buildDemoQuiz,
   buildDemoTutorReply,
@@ -213,6 +221,696 @@ router.get('/health', (_req, res) => {
   });
 });
 
+router.get('/health/live', (_req, res) => {
+  res.json({
+    ok: true,
+    uptimeSeconds: Math.round(process.uptime()),
+    pid: process.pid,
+    timestamp: new Date().toISOString(),
+  });
+});
+
+router.get('/health/ready', async (_req, res) => {
+  const [storeHealth, redisHealth] = await Promise.all([
+    store.checkStoreHealth(),
+    checkRedisHealth(),
+  ]);
+  const ready = Boolean(storeHealth.ok);
+  const degraded = Boolean(
+    storeHealth.supabase?.degraded || (redisHealth.configured && !redisHealth.ok)
+  );
+  res.status(ready ? 200 : 503).json({
+    ok: ready,
+    status: !ready ? 'unavailable' : degraded ? 'degraded' : 'ok',
+    checks: {
+      store: storeHealth,
+      redis: redisHealth,
+    },
+    timestamp: new Date().toISOString(),
+  });
+});
+
+const authLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxPerSession: 20,
+  maxPerIp: 30,
+  name: 'auth',
+});
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+router.get('/auth/me', (req, res) => {
+  if (!req.userId) {
+    return res.json({ authenticated: false, user: null });
+  }
+  const user = store.getUserById(req.userId);
+  if (!user) {
+    clearAuthCookie(res, req);
+    return res.json({ authenticated: false, user: null });
+  }
+  return res.json({ authenticated: true, user });
+});
+
+router.post('/auth/register', authLimiter, (req, res) => {
+  try {
+    const name = String(req.body?.name || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+    const preferredLanguage = isSupportedLanguage(req.body?.preferredLanguage)
+      ? req.body.preferredLanguage
+      : 'en-IN';
+
+    if (name.length < 2 || name.length > 60) {
+      return res.status(400).json({ error: 'Name must be between 2 and 60 characters.', code: 'BadRequest' });
+    }
+    if (!EMAIL_RE.test(email)) {
+      return res.status(400).json({ error: 'Please enter a valid email address.', code: 'BadRequest' });
+    }
+    if (password.length < 6 || password.length > 128) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters.', code: 'BadRequest' });
+    }
+
+    const user = store.createUser({ name, email, password, preferredLanguage });
+    store.trackEvent(user.id, 'user_registered', { preferredLanguage });
+    if (req.anonymousSessionId || (!req.userId && req.sessionId)) {
+      store.migrateSessionData(req.anonymousSessionId || req.sessionId, user.id);
+    }
+    setAuthCookie(res, req, user.id);
+    return res.status(201).json({ authenticated: true, user });
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+router.post('/auth/login', authLimiter, (req, res) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+
+    if (!EMAIL_RE.test(email) || !password) {
+      return res.status(400).json({ error: 'Email and password are required.', code: 'BadRequest' });
+    }
+
+    const user = store.authenticateUser({ email, password });
+    if (!user) {
+      return res.status(401).json({ error: 'Invalid email or password.', code: 'InvalidCredentials' });
+    }
+
+    if (req.anonymousSessionId || (!req.userId && req.sessionId)) {
+      store.migrateSessionData(req.anonymousSessionId || req.sessionId, user.id);
+    }
+    setAuthCookie(res, req, user.id);
+    return res.json({ authenticated: true, user });
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+router.post('/auth/logout', (req, res) => {
+  clearAuthCookie(res, req);
+  return res.json({ authenticated: false, user: null });
+});
+
+router.get('/account/entitlements', (req, res) => {
+  if (!req.userId) {
+    return res.status(401).json({ error: 'Authentication required.', code: 'Unauthorized' });
+  }
+  return res.json(store.getUserEntitlements(req.userId));
+});
+
+router.post('/account/upgrade', (req, res) => {
+  if (!req.userId) {
+    return res.status(401).json({ error: 'Authentication required.', code: 'Unauthorized' });
+  }
+  try {
+    const plan = String(req.body?.plan || 'pro').toLowerCase();
+    const user = store.updateUserPlan(req.userId, plan);
+    return res.json({ user, entitlements: store.getUserEntitlements(req.userId) });
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+router.get('/certificates', (req, res) => {
+  if (!req.userId) {
+    return res.status(401).json({ error: 'Authentication required.', code: 'Unauthorized' });
+  }
+  return res.json({ certificates: store.listUserCertificates(req.userId) });
+});
+
+router.post('/certificates/issue', async (req, res) => {
+  if (!req.userId) {
+    return res.status(401).json({ error: 'Authentication required.', code: 'Unauthorized' });
+  }
+  try {
+    const courseId = String(req.body?.courseId || '').trim();
+    if (!ID_RE.test(courseId)) {
+      return res.status(400).json({ error: 'Invalid course ID.', code: 'BadRequest' });
+    }
+    const certificate = await store.issueCertificate({ userId: req.userId, courseId });
+    store.trackEvent(req.userId, 'certificate_issued', { courseId, certId: certificate.id });
+    return res.status(201).json({ certificate });
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+router.get('/certificates/verify/:certId', (req, res) => {
+  const certId = String(req.params.certId || '').trim();
+  const cert = store.getCertificateById(certId);
+  if (!cert) {
+    return res.status(404).json({ verified: false, error: 'Certificate not found.', code: 'NotFound' });
+  }
+  return res.json(cert);
+});
+
+router.get('/account/export', (req, res) => {
+  if (!req.userId) {
+    return res.status(401).json({ error: 'Authentication required.', code: 'Unauthorized' });
+  }
+  const data = store.exportUserData(req.userId);
+  if (!data) {
+    return res.status(404).json({ error: 'Account not found.', code: 'NotFound' });
+  }
+  res.setHeader('Content-Disposition', 'attachment; filename="skillsaathi-data-export.json"');
+  return res.json(data);
+});
+
+router.delete('/account', (req, res) => {
+  if (!req.userId) {
+    return res.status(401).json({ error: 'Authentication required.', code: 'Unauthorized' });
+  }
+  try {
+    store.deleteUserAccount(req.userId);
+    clearAuthCookie(res, req);
+    return res.json({ deleted: true });
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+function requireAdmin(req, res, next) {
+  if (!req.userId) {
+    return res.status(401).json({ error: 'Authentication required.', code: 'Unauthorized' });
+  }
+  const user = store.getUserById(req.userId);
+  if (!user || user.role !== 'admin') {
+    return res.status(403).json({ error: 'Admin access required.', code: 'Forbidden' });
+  }
+  return next();
+}
+
+router.get('/admin/overview', requireAdmin, (_req, res) => {
+  return res.json({
+    overview: store.getAdminOverview(),
+    telemetry: getMetricsSnapshot({
+      circuitBreakers: getProviderBreakerSnapshots(),
+    }),
+  });
+});
+
+// ---------------- AI Interview Arena ----------------
+
+const ALLOWED_INTERVIEW_LEVELS = new Set(['Junior', 'Mid-Level', 'Senior']);
+
+function computeInterviewVerdict(overallScore) {
+  if (overallScore >= 85) return 'Strong Hire';
+  if (overallScore >= 70) return 'Hire';
+  if (overallScore >= 55) return 'Borderline — Practice More';
+  return 'Needs Practice';
+}
+
+router.get('/interviews', (req, res) => {
+  return res.json({ interviews: store.listInterviewSessions(req.sessionId) });
+});
+
+router.post('/interviews/start', quizGenLimiter, async (req, res) => {
+  try {
+    const roleTitle = String(req.body?.roleTitle || '').trim();
+    const difficulty = ALLOWED_INTERVIEW_LEVELS.has(req.body?.difficulty)
+      ? req.body.difficulty
+      : 'Mid-Level';
+    const language = isSupportedLanguage(req.body?.language) ? req.body.language : 'en-IN';
+    const questionCount = Math.min(5, Math.max(2, Math.round(Number(req.body?.questionCount) || 3)));
+
+    if (roleTitle.length < 2 || roleTitle.length > 80) {
+      return res.status(400).json({ error: 'Role or topic must be between 2 and 80 characters.' });
+    }
+
+    const langMeta = getLanguageMeta(language);
+    let questions;
+    let isDemo = false;
+
+    if (!isAnyLlmConfigured()) {
+      questions = buildDemoInterviewQuestions({ roleTitle, difficulty, questionCount });
+      isDemo = true;
+    } else {
+      const { data: parsed } = await generateStructuredJson({
+        sarvamModel: config.models.curriculum,
+        temperature: 0.45,
+        maxTokens: 1600,
+        messages: [
+          {
+            role: 'system',
+            content: `You are a senior technical interviewer. Generate ${questionCount} realistic ${difficulty} interview questions for "${roleTitle}".
+Write in ${langMeta.name} (${langMeta.nativeName}) keeping technical terms accurate.
+Return ONLY valid JSON:
+{
+  "questions": [
+    {
+      "question": "Clear interview question",
+      "focusArea": "Short 2-4 word skill area",
+      "expectedKeyPoints": ["Point 1", "Point 2", "Point 3"]
+    }
+  ]
+}`,
+          },
+          {
+            role: 'user',
+            content: `Role/Topic: ${roleTitle}\nDifficulty: ${difficulty}\nCount: ${questionCount}`,
+          },
+        ],
+      });
+      questions = Array.isArray(parsed?.questions) && parsed.questions.length > 0
+        ? parsed.questions.slice(0, questionCount)
+        : buildDemoInterviewQuestions({ roleTitle, difficulty, questionCount });
+    }
+
+    if (req.userId) {
+      store.incrementUserUsage(req.userId, { aiCalls: 1 });
+    }
+
+    const interview = store.createInterviewSession(req.sessionId, {
+      roleTitle,
+      difficulty,
+      language: langMeta.code,
+      questions,
+    });
+    store.trackEvent(req.userId || req.sessionId, 'interview_started', {
+      interviewId: interview.id,
+      roleTitle,
+      difficulty,
+    });
+
+    return res.status(201).json({ interview, isDemo });
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+router.post('/interviews/:interviewId/answer', tutorLimiter, async (req, res) => {
+  try {
+    const interviewId = String(req.params.interviewId || '').trim();
+    if (!ID_RE.test(interviewId)) {
+      return res.status(400).json({ error: 'Invalid interview ID.' });
+    }
+
+    const interview = store.getInterviewSession(req.sessionId, interviewId);
+    if (!interview) {
+      return res.status(404).json({ error: 'Interview session not found.' });
+    }
+
+    const questionIndex = Number(req.body?.questionIndex);
+    const answerText = String(req.body?.answerText || '').trim();
+    const question = interview.questions?.[questionIndex];
+    if (!question) {
+      return res.status(400).json({ error: 'Invalid question index.' });
+    }
+    if (answerText.length < 3 || answerText.length > 4000) {
+      return res.status(400).json({ error: 'Answer must be between 3 and 4000 characters.' });
+    }
+
+    const langMeta = getLanguageMeta(interview.language);
+    let evaluation;
+    let isDemo = false;
+
+    if (!isAnyLlmConfigured()) {
+      evaluation = buildDemoInterviewEvaluation({ question, answerText });
+      isDemo = true;
+    } else {
+      const { data: parsed } = await generateStructuredJson({
+        sarvamModel: config.models.tutor,
+        temperature: 0.35,
+        maxTokens: 900,
+        messages: [
+          {
+            role: 'system',
+            content: `You are a constructive senior interviewer evaluating a ${interview.difficulty} candidate for "${interview.roleTitle}".
+Respond in ${langMeta.name} (${langMeta.nativeName}) keeping technical terms accurate.
+Return ONLY valid JSON:
+{
+  "score": 8,
+  "strengths": "What the candidate did well (1-2 sentences)",
+  "improvements": "What was missing or could be sharper (1-2 sentences)",
+  "sampleAnswer": "Concise model answer (2-3 sentences)"
+}`,
+          },
+          {
+            role: 'user',
+            content: `Question: ${question.question}\nExpected points: ${(question.expectedKeyPoints || []).join(', ')}\nCandidate Answer: ${answerText}`,
+          },
+        ],
+      });
+      evaluation = {
+        score: Math.min(10, Math.max(1, Math.round(Number(parsed?.score) || 7))),
+        strengths: String(parsed?.strengths || 'Good effort addressing the prompt.'),
+        improvements: String(parsed?.improvements || 'Add concrete metrics and trade-offs.'),
+        sampleAnswer: String(parsed?.sampleAnswer || ''),
+      };
+    }
+
+    if (req.userId) {
+      store.incrementUserUsage(req.userId, { aiCalls: 1 });
+    }
+
+    const nextTurns = [...(interview.turns || [])].filter((t) => t.questionIndex !== questionIndex);
+    nextTurns.push({
+      questionIndex,
+      question: question.question,
+      focusArea: question.focusArea,
+      answerText,
+      score: evaluation.score,
+      strengths: evaluation.strengths,
+      improvements: evaluation.improvements,
+      sampleAnswer: evaluation.sampleAnswer,
+      answeredAt: new Date().toISOString(),
+    });
+    nextTurns.sort((a, b) => a.questionIndex - b.questionIndex);
+
+    const allAnswered = nextTurns.length >= interview.questions.length;
+    const avgOutOfTen =
+      nextTurns.reduce((sum, t) => sum + Number(t.score || 0), 0) / Math.max(1, nextTurns.length);
+    const overallScore = allAnswered ? Math.round(avgOutOfTen * 10) : null;
+    const verdict = allAnswered ? computeInterviewVerdict(overallScore) : null;
+
+    const updated = store.updateInterviewSession(req.sessionId, interviewId, {
+      turns: nextTurns,
+      overallScore,
+      verdict,
+      status: allAnswered ? 'completed' : 'in_progress',
+      completedAt: allAnswered ? new Date().toISOString() : null,
+    });
+
+    if (allAnswered) {
+      store.trackEvent(req.userId || req.sessionId, 'interview_completed', {
+        interviewId,
+        overallScore,
+        verdict,
+      });
+    }
+
+    return res.json({
+      interview: updated,
+      evaluation,
+      isDemo,
+    });
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+// ---------------- Feynman Teach-Back Mode ----------------
+
+router.post('/lessons/:lessonId/feynman', exerciseLimiter, async (req, res) => {
+  try {
+    const lessonId = String(req.params.lessonId || '').trim();
+    const { courseId, explanation, language = 'en-IN' } = req.body || {};
+    if (!isValidId(lessonId) || !isValidId(courseId)) {
+      return res.status(400).json({ error: 'Valid courseId and lessonId are required.' });
+    }
+    const cleanExp = String(explanation || '').trim();
+    if (cleanExp.length < 10 || cleanExp.length > 3000) {
+      return res.status(400).json({
+        error: 'Your teach-back explanation must be between 10 and 3,000 characters.',
+      });
+    }
+    if (!isSupportedLanguage(language)) {
+      return res.status(400).json({ error: 'Unsupported language code.' });
+    }
+
+    const course = await store.getCourseById(req.sessionId, courseId);
+    if (!course) return res.status(404).json({ error: 'Course not found.' });
+    const found = store.findLessonInCourse(course, lessonId);
+    if (!found) return res.status(404).json({ error: 'Lesson not found.' });
+
+    const langMeta = getLanguageMeta(language);
+    let result;
+    let isDemo = false;
+
+    if (!isAnyLlmConfigured()) {
+      const words = cleanExp.split(/\s+/).filter(Boolean).length;
+      const clarityScore = words >= 30 ? 9 : words >= 16 ? 8 : 6;
+      isDemo = true;
+      result = {
+        isDemo: true,
+        clarityScore,
+        praise: `Great job explaining "${found.lesson.title}" in your own words!`,
+        jargonFlags: words < 15 ? ['Needs a simple real-world analogy'] : [],
+        missingLinks:
+          words < 25
+            ? [`Explain why ${found.lesson.title} matters in practice or what happens if a step is skipped.`]
+            : [],
+        followUpQuestion: `As a curious beginner: how would you show "${found.lesson.title}" with one tiny everyday example?`,
+      };
+    } else {
+      const { data: parsed } = await generateStructuredJson({
+        sarvamModel: config.models.tutor,
+        temperature: 0.4,
+        maxTokens: 900,
+        messages: [
+          {
+            role: 'system',
+            content: `You are a curious beginner student using the Feynman Technique to test if the learner truly understands "${found.lesson.title}" in ${course.skill}.
+Respond in ${langMeta.name} (${langMeta.nativeName}).
+Spot any undefined jargon, hand-wavy logic, or skipped steps. Return ONLY valid JSON:
+{
+  "clarityScore": 8,
+  "praise": "What was crystal clear (1 sentence)",
+  "jargonFlags": ["Any unexplained jargon term"],
+  "missingLinks": ["Any skipped logical step"],
+  "followUpQuestion": "One curious beginner question to test deeper understanding"
+}`,
+          },
+          {
+            role: 'user',
+            content: `Lesson: ${found.lesson.title} (${found.lesson.summary})\nLearner's explanation: ${cleanExp}`,
+          },
+        ],
+      });
+      result = {
+        isDemo: false,
+        clarityScore: Math.min(10, Math.max(1, Math.round(Number(parsed?.clarityScore) || 7))),
+        praise: String(parsed?.praise || 'Nice clear explanation!'),
+        jargonFlags: Array.isArray(parsed?.jargonFlags) ? parsed.jargonFlags.slice(0, 4) : [],
+        missingLinks: Array.isArray(parsed?.missingLinks) ? parsed.missingLinks.slice(0, 4) : [],
+        followUpQuestion: String(parsed?.followUpQuestion || 'Can you give one quick example?'),
+      };
+    }
+
+    if (req.userId) {
+      store.incrementUserUsage(req.userId, { aiCalls: 1 });
+    }
+    store.trackEvent(req.userId || req.sessionId, 'feynman_teachback', {
+      courseId,
+      lessonId,
+      clarityScore: result.clarityScore,
+    });
+
+    return res.json({ result, isDemo });
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+// ---------------- Active Recall Flashcards (Interleaved) ----------------
+
+router.get('/flashcards/due', async (req, res) => {
+  try {
+    const appState = await store.getAppState(req.sessionId);
+    const dueIds = new Set((appState.dueReviews || []).map((d) => d.lessonId));
+    const perCourseBuckets = [];
+
+    for (const course of appState.courses || []) {
+      const courseCards = [];
+      for (const mod of course.modules || []) {
+        for (const lesson of mod.lessons || []) {
+          const content = appState.lessonContents?.[lesson.id];
+          const isDue = dueIds.has(lesson.id);
+          if (content?.knowledgeCheck?.length) {
+            content.knowledgeCheck.forEach((kc, idx) => {
+              courseCards.push({
+                id: `${lesson.id}_kc_${idx}`,
+                courseId: course.id,
+                courseTitle: course.title,
+                skill: course.skill,
+                lessonId: lesson.id,
+                lessonTitle: lesson.title,
+                prompt: kc.question,
+                answer: `${kc.options?.[kc.correctIndex] || ''}${kc.explanation ? ` — ${kc.explanation}` : ''}`,
+                isDue,
+              });
+            });
+          } else if (content?.keyTakeaways?.length) {
+            courseCards.push({
+              id: `${lesson.id}_kt_0`,
+              courseId: course.id,
+              courseTitle: course.title,
+              skill: course.skill,
+              lessonId: lesson.id,
+              lessonTitle: lesson.title,
+              prompt: `What are the core takeaways of "${lesson.title}" (${course.skill})?`,
+              answer: content.keyTakeaways.join(' • '),
+              isDue,
+            });
+          } else {
+            courseCards.push({
+              id: `${lesson.id}_sum`,
+              courseId: course.id,
+              courseTitle: course.title,
+              skill: course.skill,
+              lessonId: lesson.id,
+              lessonTitle: lesson.title,
+              prompt: `Recall the key idea behind "${lesson.title}" in ${course.skill}.`,
+              answer: lesson.summary || `Core concept from ${mod.title}`,
+              isDue,
+            });
+          }
+        }
+      }
+      if (courseCards.length > 0) {
+        // Prioritize due cards first inside each course bucket
+        courseCards.sort((a, b) => Number(b.isDue) - Number(a.isDue));
+        perCourseBuckets.push(courseCards);
+      }
+    }
+
+    // Interleave cards round-robin across courses for better retention
+    const interleaved = [];
+    let round = 0;
+    while (interleaved.length < 15) {
+      let added = false;
+      for (const bucket of perCourseBuckets) {
+        if (bucket[round]) {
+          interleaved.push(bucket[round]);
+          added = true;
+          if (interleaved.length >= 15) break;
+        }
+      }
+      if (!added) break;
+      round += 1;
+    }
+
+    return res.json({ cards: interleaved, totalDueLessons: dueIds.size });
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+// ---------------- Notes / Syllabus to Quest ----------------
+
+router.post('/courses/from-notes', courseGenLimiter, async (req, res) => {
+  try {
+    const title = String(req.body?.title || '').trim();
+    const notes = String(req.body?.notes || '').trim();
+    const level = ALLOWED_LEVELS.has(req.body?.level) ? req.body.level : 'Beginner';
+    const language = isSupportedLanguage(req.body?.language) ? req.body.language : 'en-IN';
+    const safeMinutes = Math.min(180, Math.max(10, Math.round(Number(req.body?.dailyMinutes) || 30)));
+
+    if (title.length < 2 || title.length > 80) {
+      return res.status(400).json({ error: 'Title/topic must be between 2 and 80 characters.' });
+    }
+    if (notes.length < 20 || notes.length > 8000) {
+      return res.status(400).json({ error: 'Notes must be between 20 and 8,000 characters.' });
+    }
+
+    if (req.userId) {
+      const ent = store.getUserEntitlements(req.userId);
+      if (ent.usage.activeQuests >= ent.limits.maxActiveQuests) {
+        return res.status(403).json({
+          error: `Your ${ent.label} plan allows up to ${ent.limits.maxActiveQuests} active quests.`,
+          code: 'PlanLimitReached',
+        });
+      }
+      store.incrementUserUsage(req.userId, { aiCalls: 1 });
+    }
+
+    const langMeta = getLanguageMeta(language);
+    let generated;
+
+    if (!isAnyLlmConfigured()) {
+      generated = buildDemoCourse({
+        skill: title,
+        level,
+        goal: `Master your custom notes (${notes.slice(0, 60)}...)`,
+        dailyMinutes: safeMinutes,
+        language: langMeta.code,
+      });
+    } else {
+      const { data: parsed } = await generateStructuredJson({
+        sarvamModel: config.models.curriculum,
+        temperature: 0.4,
+        maxTokens: 2400,
+        messages: [
+          {
+            role: 'system',
+            content: `You are SkillSaathi, an expert curriculum architect. Convert the learner's pasted notes/syllabus into a structured 3-module learning quest in ${langMeta.name} (${langMeta.nativeName}).
+Return ONLY valid JSON:
+{
+  "title": "Course title",
+  "subtitle": "1-sentence description",
+  "estimatedWeeks": 2,
+  "modules": [
+    {
+      "title": "Module title",
+      "milestone": "What learner can do after this module",
+      "lessons": [
+        { "title": "Lesson title", "summary": "Short summary", "durationMinutes": 20 }
+      ]
+    }
+  ]
+}`,
+          },
+          {
+            role: 'user',
+            content: `Topic: ${title}\nLevel: ${level}\nDaily minutes: ${safeMinutes}\n\nLearner Notes / Syllabus:\n${notes}`,
+          },
+        ],
+      });
+      generated = { ...parsed, isDemo: false };
+    }
+
+    const course = await store.createCourse(req.sessionId, {
+      skill: title,
+      title: String(generated.title || `${title} Study Quest`).slice(0, 160),
+      subtitle: String(generated.subtitle || `Custom study quest from your notes`).slice(0, 300),
+      level,
+      goal: 'Master custom study notes',
+      dailyMinutes: safeMinutes,
+      language: langMeta.code,
+      estimatedWeeks: Math.min(24, Math.max(1, Number(generated.estimatedWeeks) || 2)),
+      modules: generated.modules,
+      isDemo: Boolean(generated.isDemo),
+    });
+
+    store.trackEvent(req.userId || req.sessionId, 'course_created_from_notes', {
+      courseId: course.id,
+      skill: course.skill,
+    });
+
+    return res.status(201).json({ course, isDemo: Boolean(generated.isDemo) });
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+router.get('/metrics', (_req, res) => {
+  res.json(
+    getMetricsSnapshot({
+      circuitBreakers: getProviderBreakerSnapshots(),
+    })
+  );
+});
+
 router.get('/state', async (req, res) => {
   try {
     const appState = await store.getAppState(req.sessionId);
@@ -234,7 +932,9 @@ router.get('/state', async (req, res) => {
   }
 });
 
-router.post('/courses/generate', courseGenLimiter, async (req, res) => {
+const aiIdempotency = idempotencyMiddleware({ ttlSeconds: 600 });
+
+router.post('/courses/generate', courseGenLimiter, aiIdempotency, async (req, res) => {
   try {
     const { skill, level = 'Beginner', goal, dailyMinutes = 30, language = 'en-IN' } = req.body || {};
 
@@ -249,6 +949,17 @@ router.post('/courses/generate', courseGenLimiter, async (req, res) => {
     }
     if (!isSupportedLanguage(language)) {
       return res.status(400).json({ error: 'Unsupported language code.' });
+    }
+
+    if (req.userId) {
+      const ent = store.getUserEntitlements(req.userId);
+      if (ent.usage.activeQuests >= ent.limits.maxActiveQuests) {
+        return res.status(403).json({
+          error: `Your ${ent.label} plan allows up to ${ent.limits.maxActiveQuests} active quests. Upgrade to Pro for unlimited quests.`,
+          code: 'PlanLimitReached',
+        });
+      }
+      store.incrementUserUsage(req.userId, { aiCalls: 1 });
     }
 
     const cleanSkill = skill.trim();
@@ -323,6 +1034,11 @@ Preferred Language: ${langMeta.name} (${langMeta.code})`;
       modules: generated.modules,
       isDemo: generated.isDemo,
     });
+    store.trackEvent(req.userId || req.sessionId, 'course_created', {
+      courseId: course.id,
+      skill: course.skill,
+      language: course.language,
+    });
 
     res.status(201).json({ course, isDemo: generated.isDemo });
   } catch (err) {
@@ -346,7 +1062,7 @@ router.delete('/courses/:courseId', async (req, res) => {
   }
 });
 
-router.post('/courses/:courseId/lessons/:lessonId/generate', lessonGenLimiter, async (req, res) => {
+router.post('/courses/:courseId/lessons/:lessonId/generate', lessonGenLimiter, aiIdempotency, async (req, res) => {
   try {
     const { courseId, lessonId } = req.params;
     if (!isValidId(courseId) || !isValidId(lessonId)) {
@@ -436,15 +1152,19 @@ Language: ${langMeta.name} (${langMeta.code})${
         grounding.contextText ? `\n\nVerified Reference Context:\n${grounding.contextText}` : ''
       }`;
 
-      const { data: parsed } = await generateStructuredJson({
-        sarvamModel: config.models.curriculum,
-        temperature: 0.45,
-        maxTokens: 2600,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt },
-        ],
-      });
+      const { data: parsed } = await coalesceInFlight(
+        `lesson:${sharedKey}`,
+        () =>
+          generateStructuredJson({
+            sarvamModel: config.models.curriculum,
+            temperature: 0.45,
+            maxTokens: 2600,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+            ],
+          })
+      );
 
       content = {
         ...parsed,
@@ -546,6 +1266,17 @@ router.post('/lessons/:lessonId/exercise/check', exerciseLimiter, async (req, re
       return res.status(400).json({ error: 'Unsupported language code.' });
     }
 
+    if (req.userId) {
+      const ent = store.getUserEntitlements(req.userId);
+      if (ent.usage.activeQuests >= ent.limits.maxActiveQuests) {
+        return res.status(403).json({
+          error: `Your ${ent.label} plan allows up to ${ent.limits.maxActiveQuests} active quests. Upgrade to Pro for unlimited quests.`,
+          code: 'PlanLimitReached',
+        });
+      }
+      store.incrementUserUsage(req.userId, { aiCalls: 1 });
+    }
+
     const course = await store.getCourseById(req.sessionId, courseId);
     if (!course) return res.status(404).json({ error: 'Course not found.' });
     const found = store.findLessonInCourse(course, lessonId);
@@ -606,7 +1337,7 @@ Write all text values in ${langMeta.name} (${langMeta.nativeName}).`,
 
 router.post('/tutor/chat', tutorLimiter, async (req, res) => {
   try {
-    const { courseId, lessonId = null, message, language = 'en-IN' } = req.body || {};
+    const { courseId, lessonId = null, message, language = 'en-IN', mode = 'standard' } = req.body || {};
     if (!isValidId(courseId)) {
       return res.status(400).json({ error: 'Valid courseId is required.' });
     }
@@ -618,6 +1349,10 @@ router.post('/tutor/chat', tutorLimiter, async (req, res) => {
     }
     if (!isSupportedLanguage(language)) {
       return res.status(400).json({ error: 'Unsupported language code.' });
+    }
+
+    if (req.userId) {
+      store.incrementUserUsage(req.userId, { aiCalls: 1 });
     }
 
     const course = await store.getCourseById(req.sessionId, courseId);
@@ -644,6 +1379,8 @@ router.post('/tutor/chat', tutorLimiter, async (req, res) => {
     let isDemo = false;
     let usedModel = config.models.tutor;
 
+    const isSocratic = mode === 'socratic';
+
     if (!isAnyLlmConfigured()) {
       const demo = buildDemoTutorReply({
         message: cleanMsg,
@@ -651,14 +1388,20 @@ router.post('/tutor/chat', tutorLimiter, async (req, res) => {
         lesson: found?.lesson,
         language: langMeta.code,
       });
-      replyText = demo.reply;
+      replyText = isSocratic
+        ? `[Socratic Guide] Before I reveal the answer to "${cleanMsg}", let's think it through: what is the first input or constraint you notice in ${course.skill}? Try breaking it into one small step and tell me what you'd test first!`
+        : demo.reply;
       isDemo = true;
       usedModel = demo.model;
     } else {
+      const socraticRules = isSocratic
+        ? `SOCRATIC MODE STRICT RULE: Do NOT give away the final answer or complete solution directly. Instead, acknowledge the learner's thought, give at most one small hint or analogy, and ask 1-2 guiding questions that lead them to discover the answer themselves.`
+        : `Use simple, clear explanations, practical real-world analogies, and concise code/examples when helpful. End with a short check-in question or suggested next thought when natural.`;
+
       const systemPrompt = `You are SkillSaathi, a friendly, patient personal AI tutor helping a ${course.level} learner master ${course.skill}.
 Learner's goal: ${course.goal}.
 ${found ? `Current lesson: "${found.lesson.title}" (${found.lesson.summary}).` : ''}
-Respond in ${langMeta.name} (${langMeta.nativeName}) using simple, clear explanations, practical real-world analogies, and concise code/examples when helpful. End with a short check-in question or suggested next thought when natural.`;
+Respond in ${langMeta.name} (${langMeta.nativeName}). ${socraticRules}`;
 
       const chatMessages = [
         { role: 'system', content: systemPrompt },
@@ -697,7 +1440,7 @@ Respond in ${langMeta.name} (${langMeta.nativeName}) using simple, clear explana
 
 router.post('/tutor/stream', tutorLimiter, async (req, res) => {
   try {
-    const { courseId, lessonId = null, message, language = 'en-IN' } = req.body || {};
+    const { courseId, lessonId = null, message, language = 'en-IN', mode = 'standard' } = req.body || {};
     if (!isValidId(courseId)) return res.status(400).json({ error: 'Valid courseId is required.' });
     if (lessonId !== null && !isValidId(lessonId)) return res.status(400).json({ error: 'Invalid lessonId.' });
     if (!message || typeof message !== 'string' || !message.trim() || message.trim().length > 1500) {
@@ -734,6 +1477,8 @@ router.post('/tutor/stream', tutorLimiter, async (req, res) => {
     let replyText = '';
     let isDemo = false;
 
+    const isSocraticStream = mode === 'socratic';
+
     if (!isAnyLlmConfigured()) {
       const demo = buildDemoTutorReply({
         message: cleanMsg,
@@ -741,14 +1486,20 @@ router.post('/tutor/stream', tutorLimiter, async (req, res) => {
         lesson: found?.lesson,
         language: langMeta.code,
       });
-      replyText = demo.reply;
+      replyText = isSocraticStream
+        ? `[Socratic Guide] Let's discover this step by step! Regarding "${cleanMsg}", what do you think happens first in ${course.skill}, and why?`
+        : demo.reply;
       isDemo = true;
       sendEvent('token', { delta: replyText });
     } else {
+      const socraticRules = isSocraticStream
+        ? `SOCRATIC MODE STRICT RULE: Do NOT give away the final answer directly. Give one small hint and ask 1-2 guiding questions so the learner discovers the answer.`
+        : `Use simple, clear explanations, practical real-world analogies, and concise code/examples when helpful.`;
+
       const systemPrompt = `You are SkillSaathi, a friendly, patient personal AI tutor helping a ${course.level} learner master ${course.skill}.
 Learner's goal: ${course.goal}.
 ${found ? `Current lesson: "${found.lesson.title}" (${found.lesson.summary}).` : ''}
-Respond in ${langMeta.name} (${langMeta.nativeName}) using simple, clear explanations, practical real-world analogies, and concise code/examples when helpful.`;
+Respond in ${langMeta.name} (${langMeta.nativeName}). ${socraticRules}`;
 
       const chatMessages = [
         { role: 'system', content: systemPrompt },
@@ -831,7 +1582,7 @@ router.post('/tutor/snap', tutorLimiter, handleImageUpload, async (req, res) => 
   }
 });
 
-router.post('/quiz/generate', quizGenLimiter, async (req, res) => {
+router.post('/quiz/generate', quizGenLimiter, aiIdempotency, async (req, res) => {
   try {
     const { courseId, lessonIds = [], language = 'en-IN', numQuestions = 4 } = req.body || {};
     if (!isValidId(courseId)) {
@@ -842,6 +1593,17 @@ router.post('/quiz/generate', quizGenLimiter, async (req, res) => {
     }
     if (!isSupportedLanguage(language)) {
       return res.status(400).json({ error: 'Unsupported language code.' });
+    }
+
+    if (req.userId) {
+      const ent = store.getUserEntitlements(req.userId);
+      if (ent.usage.activeQuests >= ent.limits.maxActiveQuests) {
+        return res.status(403).json({
+          error: `Your ${ent.label} plan allows up to ${ent.limits.maxActiveQuests} active quests. Upgrade to Pro for unlimited quests.`,
+          code: 'PlanLimitReached',
+        });
+      }
+      store.incrementUserUsage(req.userId, { aiCalls: 1 });
     }
 
     const course = await store.getCourseById(req.sessionId, courseId);
@@ -908,6 +1670,17 @@ router.post('/quiz/submit', async (req, res) => {
       return res.status(400).json({ error: 'Unsupported language code.' });
     }
 
+    if (req.userId) {
+      const ent = store.getUserEntitlements(req.userId);
+      if (ent.usage.activeQuests >= ent.limits.maxActiveQuests) {
+        return res.status(403).json({
+          error: `Your ${ent.label} plan allows up to ${ent.limits.maxActiveQuests} active quests. Upgrade to Pro for unlimited quests.`,
+          code: 'PlanLimitReached',
+        });
+      }
+      store.incrementUserUsage(req.userId, { aiCalls: 1 });
+    }
+
     const course = await store.getCourseById(req.sessionId, courseId);
     if (!course) return res.status(404).json({ error: 'Course not found.' });
 
@@ -969,6 +1742,7 @@ router.post('/voice/stt', sttLimiter, handleUpload, async (req, res) => {
       languageCode,
       mode,
     });
+    recordSttUsage(req.file.buffer.length);
 
     res.json({ ...result, isDemo: false, model: config.models.stt });
   } catch (err) {
@@ -1003,12 +1777,18 @@ router.post('/voice/tts', ttsLimiter, async (req, res) => {
       return res.json({ ...cachedTts, isDemo: false, cached: true });
     }
 
-    const result = await synthesizeSpeech({
-      text,
-      languageCode,
-      speaker,
-      pace,
-    });
+    const result = await coalesceInFlight(`tts:${ttsKey}`, () =>
+      synthesizeSpeech({
+        text,
+        languageCode,
+        speaker,
+        pace,
+      })
+    );
+    recordTtsUsage(text.length);
+    if (req.userId) {
+      store.incrementUserUsage(req.userId, { ttsChars: text.length });
+    }
 
     await cacheSet(ttsKey, result, 60 * 60 * 24 * 7);
     res.json({ ...result, isDemo: false, cached: false });

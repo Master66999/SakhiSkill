@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
-import { Globe, X } from 'lucide-react';
+import { Globe, LogOut, User, X } from 'lucide-react';
 
 const NAV_LINKS = [
-  { id: 'home', label: 'Home' },
+  { id: 'dashboard', label: 'Dashboard' },
+  { id: 'home', label: 'Voice' },
   { id: 'learn', label: 'Learn' },
   { id: 'tutor', label: 'Tutor' },
+  { id: 'interview', label: 'Interview' },
   { id: 'quiz', label: 'Quiz' },
 ];
 
@@ -15,8 +17,16 @@ export default function TopNav({
   language,
   onChangeLanguage,
   sarvamConfigured,
+  user,
+  onLogout,
+  onOpenAccount,
 }) {
   const [showStatusInfo, setShowStatusInfo] = useState(false);
+
+  const navItems =
+    user?.role === 'admin'
+      ? [...NAV_LINKS, { id: 'admin', label: 'Admin' }]
+      : NAV_LINKS;
 
   return (
     <header className="w-full px-4 desk:px-8 pt-4 pb-2 relative z-30">
@@ -24,7 +34,7 @@ export default function TopNav({
         {/* Brand */}
         <button
           type="button"
-          onClick={() => onSelectTab('home')}
+          onClick={() => onSelectTab('dashboard')}
           className="text-2xl sm:text-[26px] font-extrabold tracking-tight text-yellow cursor-pointer leading-none shrink-0"
         >
           SkillSaathi
@@ -33,7 +43,7 @@ export default function TopNav({
         {/* Nav Links + Language Switcher + Mode Pill */}
         <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2 sm:gap-4 min-w-0 max-w-full">
           <nav aria-label="Main navigation" className="flex flex-wrap items-center gap-1 sm:gap-2">
-            {NAV_LINKS.map((item) => {
+            {navItems.map((item) => {
               const active = activeTab === item.id;
               return (
                 <button
@@ -112,6 +122,32 @@ export default function TopNav({
               </div>
             )}
           </div>
+
+          {/* User Profile & Logout */}
+          {user && (
+            <div className="inline-flex items-center gap-1.5 bg-surface text-ink rounded-full pl-3 pr-1.5 py-1 border-2 border-ink shadow-[0_2px_0_#17123A]">
+              <button
+                type="button"
+                onClick={onOpenAccount}
+                className="inline-flex items-center gap-1.5 cursor-pointer hover:text-violet"
+                title="Account, Plan & Privacy"
+              >
+                <User className="w-3.5 h-3.5 text-violet shrink-0" aria-hidden="true" />
+                <span className="text-xs font-extrabold max-w-[90px] truncate">
+                  {user.name?.split(' ')[0] || 'Learner'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={onLogout}
+                title="Log out"
+                aria-label="Log out"
+                className="p-1 rounded-full bg-pink/20 hover:bg-pink/40 text-ink transition-colors cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </header>

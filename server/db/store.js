@@ -150,12 +150,74 @@ db.exec(`
     note TEXT,
     created_at TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    preferred_language TEXT NOT NULL DEFAULT 'en-IN',
+    plan TEXT NOT NULL DEFAULT 'free',
+    role TEXT NOT NULL DEFAULT 'learner',
+    org_id TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+
+  CREATE TABLE IF NOT EXISTS user_usage (
+    user_id TEXT NOT NULL,
+    date TEXT NOT NULL,
+    ai_calls INTEGER NOT NULL DEFAULT 0,
+    tts_chars INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, date)
+  );
+
+  CREATE TABLE IF NOT EXISTS certificates (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    course_id TEXT NOT NULL,
+    recipient_name TEXT NOT NULL,
+    course_title TEXT NOT NULL,
+    skill TEXT NOT NULL,
+    language TEXT NOT NULL,
+    issued_at TEXT NOT NULL,
+    UNIQUE (user_id, course_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_certificates_user ON certificates(user_id, issued_at);
+
+  CREATE TABLE IF NOT EXISTS analytics_events (
+    id TEXT PRIMARY KEY,
+    user_id TEXT,
+    event_name TEXT NOT NULL,
+    metadata_json TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_analytics_event_name ON analytics_events(event_name, created_at);
+
+  CREATE TABLE IF NOT EXISTS interview_sessions (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    role_title TEXT NOT NULL,
+    difficulty TEXT NOT NULL,
+    language TEXT NOT NULL,
+    questions_json TEXT NOT NULL,
+    turns_json TEXT NOT NULL,
+    overall_score INTEGER,
+    verdict TEXT,
+    status TEXT NOT NULL DEFAULT 'in_progress',
+    created_at TEXT NOT NULL,
+    completed_at TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_interviews_session ON interview_sessions(session_id, created_at);
 `);
 
 for (const colSql of [
   `ALTER TABLE lesson_progress ADD COLUMN ease_factor REAL NOT NULL DEFAULT 2.5`,
   `ALTER TABLE lesson_progress ADD COLUMN interval_days INTEGER NOT NULL DEFAULT 1`,
   `ALTER TABLE lesson_progress ADD COLUMN next_review_at TEXT`,
+  `ALTER TABLE users ADD COLUMN plan TEXT NOT NULL DEFAULT 'free'`,
+  `ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'learner'`,
+  `ALTER TABLE users ADD COLUMN org_id TEXT`,
 ]) {
   try {
     db.exec(colSql);
@@ -684,4 +746,515 @@ export async function getAppState(sessionId) {
   };
     }
   );
+}
+
+/**
+ * Check SQLite (and Supabase fallback status) for readiness probes.
+ */
+export async function checkStoreHealth() {
+  let sqliteOk = false;
+  let sqliteError = null;
+  try {
+    const row = db.prepare('SELECT 1 AS ok').get();
+    sqliteOk = row?.ok === 1;
+  } catch (err) {
+    sqliteError = err.message;
+  }
+
+  return {
+    ok: sqliteOk,
+    sqlite: { ok: sqliteOk, ...(sqliteError ? { error: sqliteError } : {}) },
+    supabase: {
+      configured: sbStore.isSupabaseConfigured(),
+      degraded: Boolean(supabaseDisabledReason),
+      ...(supabaseDisabledReason ? { reason: supabaseDisabledReason } : {}),
+    },
+  };
+}
+
+/**
+ * Flush WAL and close the SQLite handle cleanly during graceful shutdown.
+ */
+export function closeDb() {
+  try {
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+  } catch {
+    // Ignore checkpoint errors if DB is already closing or read-only
+  }
+  try {
+    db.close();
+  } catch {
+    // Ignore if already closed
+  }
+}
+
+function hashPassword(password, saltHex = crypto.randomBytes(16).toString('hex')) {
+  const derived = crypto.scryptSync(String(password), saltHex, 64).toString('hex');
+  return `${saltHex}:${derived}`;
+}
+
+function verifyPassword(password, storedHash) {
+  const [saltHex, expectedHex] = String(storedHash || '').split(':');
+  if (!saltHex || !expectedHex) return false;
+  const actualBuf = crypto.scryptSync(String(password), saltHex, 64);
+  const expectedBuf = Buffer.from(expectedHex, 'hex');
+  if (actualBuf.length !== expectedBuf.length) return false;
+  return crypto.timingSafeEqual(actualBuf, expectedBuf);
+}
+
+function toPublicUser(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    preferredLanguage: row.preferred_language || 'en-IN',
+    plan: row.plan || 'free',
+    role: row.role || 'learner',
+    orgId: row.org_id || null,
+    createdAt: row.created_at,
+  };
+}
+
+export const PLAN_ENTITLEMENTS = {
+  free: {
+    label: 'Free Starter',
+    maxActiveQuests: 3,
+    dailyAiCalls: 25,
+    dailyTtsChars: 15_000,
+    certificatesEnabled: true,
+  },
+  pro: {
+    label: 'SkillSaathi Pro',
+    maxActiveQuests: 50,
+    dailyAiCalls: 500,
+    dailyTtsChars: 250_000,
+    certificatesEnabled: true,
+  },
+  enterprise: {
+    label: 'Enterprise Team',
+    maxActiveQuests: 500,
+    dailyAiCalls: 5_000,
+    dailyTtsChars: 2_000_000,
+    certificatesEnabled: true,
+  },
+};
+
+export function createUser({ name, email, password, preferredLanguage = 'en-IN', role = 'learner', plan = 'free' }) {
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(normalizedEmail);
+  if (existing) {
+    const err = new Error('An account with this email already exists.');
+    err.status = 409;
+    err.name = 'EmailExists';
+    throw err;
+  }
+
+  const id = `usr_${crypto.randomUUID()}`;
+  const createdAt = new Date().toISOString();
+  const passwordHash = hashPassword(password);
+  const safePlan = PLAN_ENTITLEMENTS[plan] ? plan : 'free';
+  const safeRole = role === 'admin' ? 'admin' : 'learner';
+
+  db.prepare(
+    `INSERT INTO users (id, name, email, password_hash, preferred_language, plan, role, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(id, String(name).trim(), normalizedEmail, passwordHash, preferredLanguage, safePlan, safeRole, createdAt);
+
+  return {
+    id,
+    name: String(name).trim(),
+    email: normalizedEmail,
+    preferredLanguage,
+    plan: safePlan,
+    role: safeRole,
+    orgId: null,
+    createdAt,
+  };
+}
+
+export function authenticateUser({ email, password }) {
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  const row = db.prepare('SELECT * FROM users WHERE email = ?').get(normalizedEmail);
+  if (!row || !verifyPassword(password, row.password_hash)) {
+    return null;
+  }
+  return toPublicUser(row);
+}
+
+export function getUserById(userId) {
+  if (!userId) return null;
+  const row = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  return toPublicUser(row);
+}
+
+export function migrateSessionData(fromSessionId, toUserId) {
+  if (!fromSessionId || !toUserId || fromSessionId === toUserId) return;
+  for (const table of [
+    'courses',
+    'lesson_contents',
+    'lesson_progress',
+    'quiz_attempts',
+    'tutor_messages',
+    'lesson_feedback',
+  ]) {
+    db.prepare(`UPDATE ${table} SET session_id = ? WHERE session_id = ?`).run(
+      toUserId,
+      fromSessionId
+    );
+  }
+  const logs = db.prepare('SELECT * FROM daily_logs WHERE session_id = ?').all(fromSessionId);
+  for (const log of logs) {
+    db.prepare(
+      `INSERT INTO daily_logs (session_id, date, minutes_studied, lessons_completed, quizzes_taken)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(session_id, date) DO UPDATE SET
+         minutes_studied = daily_logs.minutes_studied + excluded.minutes_studied,
+         lessons_completed = daily_logs.lessons_completed + excluded.lessons_completed,
+         quizzes_taken = daily_logs.quizzes_taken + excluded.quizzes_taken`
+    ).run(toUserId, log.date, log.minutes_studied, log.lessons_completed, log.quizzes_taken);
+  }
+  db.prepare('DELETE FROM daily_logs WHERE session_id = ?').run(fromSessionId);
+}
+
+export function getUserEntitlements(userId) {
+  const user = getUserById(userId);
+  const plan = user?.plan && PLAN_ENTITLEMENTS[user.plan] ? user.plan : 'free';
+  const limits = PLAN_ENTITLEMENTS[plan];
+  const today = todayIsoDate();
+
+  const usageRow = db
+    .prepare('SELECT ai_calls, tts_chars FROM user_usage WHERE user_id = ? AND date = ?')
+    .get(userId, today) || { ai_calls: 0, tts_chars: 0 };
+
+  const courseCountRow = db
+    .prepare('SELECT COUNT(*) AS count FROM courses WHERE session_id = ?')
+    .get(userId) || { count: 0 };
+
+  return {
+    plan,
+    label: limits.label,
+    limits,
+    usage: {
+      date: today,
+      activeQuests: Number(courseCountRow.count || 0),
+      aiCallsToday: Number(usageRow.ai_calls || 0),
+      ttsCharsToday: Number(usageRow.tts_chars || 0),
+    },
+  };
+}
+
+export function incrementUserUsage(userId, { aiCalls = 0, ttsChars = 0 } = {}) {
+  if (!userId) return;
+  const today = todayIsoDate();
+  db.prepare(
+    `INSERT INTO user_usage (user_id, date, ai_calls, tts_chars)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(user_id, date) DO UPDATE SET
+       ai_calls = user_usage.ai_calls + excluded.ai_calls,
+       tts_chars = user_usage.tts_chars + excluded.tts_chars`
+  ).run(userId, today, aiCalls, ttsChars);
+}
+
+export function updateUserPlan(userId, plan) {
+  if (!PLAN_ENTITLEMENTS[plan]) {
+    const err = new Error('Invalid plan tier.');
+    err.status = 400;
+    throw err;
+  }
+  db.prepare('UPDATE users SET plan = ? WHERE id = ?').run(plan, userId);
+  return getUserById(userId);
+}
+
+export function updateUserRole(userId, role) {
+  const safeRole = role === 'admin' ? 'admin' : 'learner';
+  db.prepare('UPDATE users SET role = ? WHERE id = ?').run(safeRole, userId);
+  return getUserById(userId);
+}
+
+export async function issueCertificate({ userId, courseId }) {
+  const user = getUserById(userId);
+  if (!user) {
+    const err = new Error('User not found.');
+    err.status = 404;
+    throw err;
+  }
+
+  const existing = db
+    .prepare('SELECT * FROM certificates WHERE user_id = ? AND course_id = ?')
+    .get(userId, courseId);
+  if (existing) {
+    return {
+      id: existing.id,
+      userId: existing.user_id,
+      courseId: existing.course_id,
+      recipientName: existing.recipient_name,
+      courseTitle: existing.course_title,
+      skill: existing.skill,
+      language: existing.language,
+      issuedAt: existing.issued_at,
+    };
+  }
+
+  const courseRow = db
+    .prepare('SELECT * FROM courses WHERE id = ? AND session_id = ?')
+    .get(courseId, userId);
+  if (!courseRow) {
+    const err = new Error('Course not found.');
+    err.status = 404;
+    throw err;
+  }
+
+  const course = {
+    id: courseRow.id,
+    title: courseRow.title,
+    skill: courseRow.skill,
+    language: courseRow.language,
+    modules: JSON.parse(courseRow.modules_json || '[]'),
+  };
+
+  const allLessons = (course.modules || []).flatMap((m) => m.lessons || []);
+  const progressRows = db
+    .prepare('SELECT lesson_id, completed FROM lesson_progress WHERE session_id = ? AND course_id = ?')
+    .all(userId, courseId);
+  const completedSet = new Set(progressRows.filter((r) => r.completed).map((r) => r.lesson_id));
+  const completedCount = allLessons.filter((l) => completedSet.has(l.id)).length;
+
+  if (allLessons.length === 0 || completedCount < allLessons.length) {
+    const err = new Error(
+      `Complete all ${allLessons.length} lessons to unlock your certificate (${completedCount}/${allLessons.length} done).`
+    );
+    err.status = 400;
+    err.name = 'CourseIncomplete';
+    throw err;
+  }
+
+  const id = `cert_${crypto.randomUUID().slice(0, 12)}`;
+  const issuedAt = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO certificates (id, user_id, course_id, recipient_name, course_title, skill, language, issued_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(id, userId, courseId, user.name, course.title, course.skill, course.language, issuedAt);
+
+  return {
+    id,
+    userId,
+    courseId,
+    recipientName: user.name,
+    courseTitle: course.title,
+    skill: course.skill,
+    language: course.language,
+    issuedAt,
+  };
+}
+
+export function listUserCertificates(userId) {
+  return db
+    .prepare('SELECT * FROM certificates WHERE user_id = ? ORDER BY issued_at DESC')
+    .all(userId)
+    .map((r) => ({
+      id: r.id,
+      userId: r.user_id,
+      courseId: r.course_id,
+      recipientName: r.recipient_name,
+      courseTitle: r.course_title,
+      skill: r.skill,
+      language: r.language,
+      issuedAt: r.issued_at,
+    }));
+}
+
+export function getCertificateById(certId) {
+  const r = db.prepare('SELECT * FROM certificates WHERE id = ?').get(certId);
+  if (!r) return null;
+  return {
+    id: r.id,
+    recipientName: r.recipient_name,
+    courseTitle: r.course_title,
+    skill: r.skill,
+    language: r.language,
+    issuedAt: r.issued_at,
+    verified: true,
+  };
+}
+
+export function trackEvent(userId, eventName, metadata = null) {
+  try {
+    db.prepare(
+      `INSERT INTO analytics_events (id, user_id, event_name, metadata_json, created_at)
+       VALUES (?, ?, ?, ?, ?)`
+    ).run(
+      uid('evt'),
+      userId || null,
+      String(eventName).slice(0, 80),
+      metadata ? JSON.stringify(metadata) : null,
+      new Date().toISOString()
+    );
+  } catch {
+    // Non-blocking analytics
+  }
+}
+
+export function exportUserData(userId) {
+  const user = getUserById(userId);
+  if (!user) return null;
+  return {
+    exportedAt: new Date().toISOString(),
+    user,
+    entitlements: getUserEntitlements(userId),
+    courses: db.prepare('SELECT * FROM courses WHERE session_id = ?').all(userId),
+    lessonProgress: db.prepare('SELECT * FROM lesson_progress WHERE session_id = ?').all(userId),
+    quizAttempts: db.prepare('SELECT * FROM quiz_attempts WHERE session_id = ?').all(userId),
+    certificates: listUserCertificates(userId),
+    dailyLogs: db.prepare('SELECT * FROM daily_logs WHERE session_id = ?').all(userId),
+  };
+}
+
+export function deleteUserAccount(userId) {
+  if (!userId) return false;
+  db.exec('BEGIN');
+  try {
+    for (const table of [
+      'courses',
+      'lesson_contents',
+      'lesson_progress',
+      'quiz_attempts',
+      'tutor_messages',
+      'daily_logs',
+      'lesson_feedback',
+    ]) {
+      db.prepare(`DELETE FROM ${table} WHERE session_id = ?`).run(userId);
+    }
+    db.prepare('DELETE FROM user_usage WHERE user_id = ?').run(userId);
+    db.prepare('DELETE FROM certificates WHERE user_id = ?').run(userId);
+    db.prepare('DELETE FROM analytics_events WHERE user_id = ?').run(userId);
+    db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+    db.exec('COMMIT');
+    return true;
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+export function getAdminOverview() {
+  const userRows = db.prepare('SELECT plan, COUNT(*) AS count FROM users GROUP BY plan').all();
+  const byPlan = { free: 0, pro: 0, enterprise: 0 };
+  let totalUsers = 0;
+  for (const r of userRows) {
+    const p = r.plan || 'free';
+    byPlan[p] = (byPlan[p] || 0) + Number(r.count || 0);
+    totalUsers += Number(r.count || 0);
+  }
+
+  const totalCourses = Number(db.prepare('SELECT COUNT(*) AS c FROM courses').get()?.c || 0);
+  const completedLessons = Number(
+    db.prepare('SELECT COUNT(*) AS c FROM lesson_progress WHERE completed = 1').get()?.c || 0
+  );
+  const totalCertificates = Number(
+    db.prepare('SELECT COUNT(*) AS c FROM certificates').get()?.c || 0
+  );
+  const avgQuizScore = Math.round(
+    Number(db.prepare('SELECT COALESCE(AVG(percentage), 0) AS avg FROM quiz_attempts').get()?.avg || 0)
+  );
+
+  const funnelRows = db
+    .prepare('SELECT event_name, COUNT(*) AS count FROM analytics_events GROUP BY event_name')
+    .all();
+  const funnel = {};
+  for (const r of funnelRows) {
+    funnel[r.event_name] = Number(r.count || 0);
+  }
+
+  const feedbackRows = db
+    .prepare('SELECT rating, COUNT(*) AS count FROM lesson_feedback GROUP BY rating')
+    .all();
+  const feedbackByRating = {};
+  for (const r of feedbackRows) {
+    feedbackByRating[r.rating] = Number(r.count || 0);
+  }
+
+  return {
+    users: { total: totalUsers, byPlan },
+    learning: { totalCourses, completedLessons, totalCertificates, avgQuizScore },
+    funnel,
+    aiQuality: {
+      feedbackByRating,
+      recentNotes: db
+        .prepare('SELECT rating, note, created_at FROM lesson_feedback ORDER BY created_at DESC LIMIT 8')
+        .all(),
+    },
+  };
+}
+
+function formatInterviewRow(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    roleTitle: row.role_title,
+    difficulty: row.difficulty,
+    language: row.language,
+    questions: JSON.parse(row.questions_json || '[]'),
+    turns: JSON.parse(row.turns_json || '[]'),
+    overallScore: row.overall_score,
+    verdict: row.verdict || null,
+    status: row.status,
+    createdAt: row.created_at,
+    completedAt: row.completed_at,
+  };
+}
+
+export function createInterviewSession(sessionId, { roleTitle, difficulty, language, questions }) {
+  const id = uid('intv');
+  const createdAt = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO interview_sessions
+      (id, session_id, role_title, difficulty, language, questions_json, turns_json, status, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'in_progress', ?)`
+  ).run(
+    id,
+    sessionId,
+    roleTitle,
+    difficulty,
+    language,
+    JSON.stringify(questions || []),
+    JSON.stringify([]),
+    createdAt
+  );
+  return getInterviewSession(sessionId, id);
+}
+
+export function getInterviewSession(sessionId, interviewId) {
+  const row = db
+    .prepare('SELECT * FROM interview_sessions WHERE id = ? AND session_id = ?')
+    .get(interviewId, sessionId);
+  return formatInterviewRow(row);
+}
+
+export function listInterviewSessions(sessionId) {
+  return db
+    .prepare('SELECT * FROM interview_sessions WHERE session_id = ? ORDER BY created_at DESC LIMIT 20')
+    .all(sessionId)
+    .map(formatInterviewRow);
+}
+
+export function updateInterviewSession(
+  sessionId,
+  interviewId,
+  { turns, overallScore = null, verdict = null, status = 'in_progress', completedAt = null }
+) {
+  db.prepare(
+    `UPDATE interview_sessions
+     SET turns_json = ?, overall_score = ?, verdict = ?, status = ?, completed_at = ?
+     WHERE id = ? AND session_id = ?`
+  ).run(
+    JSON.stringify(turns || []),
+    overallScore,
+    verdict,
+    status,
+    completedAt,
+    interviewId,
+    sessionId
+  );
+  return getInterviewSession(sessionId, interviewId);
 }

@@ -2,8 +2,10 @@ import crypto from 'node:crypto';
 import { config } from '../config.js';
 
 const COOKIE_NAME = 'skillsaathi_sid';
+const AUTH_COOKIE_NAME = 'skillsaathi_auth';
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30; // 30 days
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const USER_ID_RE = /^usr_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function signSessionId(sessionId) {
   return crypto
@@ -12,13 +14,13 @@ function signSessionId(sessionId) {
     .digest('base64url');
 }
 
-function verifyToken(token) {
+function verifyToken(token, pattern = UUID_V4_RE) {
   if (!token || typeof token !== 'string') return null;
   const parts = token.split('.');
   if (parts.length !== 2) return null;
 
   const [sessionId, sig] = parts;
-  if (!UUID_V4_RE.test(sessionId) || !sig) return null;
+  if (!pattern.test(sessionId) || !sig) return null;
 
   const expectedSig = signSessionId(sessionId);
   const sigBuf = Buffer.from(sig);
@@ -57,13 +59,42 @@ function isSecureRequest(req) {
   return false;
 }
 
+export function setAuthCookie(res, req, userId) {
+  const signed = `${userId}.${signSessionId(userId)}`;
+  res.cookie(AUTH_COOKIE_NAME, signed, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isSecureRequest(req),
+    path: '/',
+    maxAge: SESSION_MAX_AGE_SECONDS * 1000,
+  });
+}
+
+export function clearAuthCookie(res, req) {
+  res.clearCookie(AUTH_COOKIE_NAME, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isSecureRequest(req),
+    path: '/',
+  });
+}
+
 /**
  * Ensures every visitor has an isolated, HMAC-signed HttpOnly session cookie.
- * Never trusts client-supplied session IDs in query/body/headers.
+ * When logged in via `skillsaathi_auth`, scopes `req.sessionId` to the authenticated user.
  */
 export function sessionMiddleware(req, res, next) {
   const cookies = parseCookies(req.headers.cookie);
-  const existingSid = verifyToken(cookies[COOKIE_NAME]);
+  const existingSid = verifyToken(cookies[COOKIE_NAME], UUID_V4_RE);
+  const authUserId = verifyToken(cookies[AUTH_COOKIE_NAME], USER_ID_RE);
+
+  if (authUserId) {
+    req.userId = authUserId;
+    req.anonymousSessionId = existingSid || null;
+    req.sessionId = authUserId;
+    req.hasExistingSession = true;
+    return next();
+  }
 
   if (existingSid) {
     req.sessionId = existingSid;

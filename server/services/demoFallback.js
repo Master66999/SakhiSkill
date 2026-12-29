@@ -195,3 +195,52 @@ export function buildDemoQuiz({ course, lessons, language }) {
     ],
   };
 }
+
+export function buildDemoInterviewQuestions({ roleTitle, difficulty, questionCount = 3 }) {
+  const pool = [
+    {
+      question: `Walk me through how you would design or structure a core ${roleTitle} feature from scratch at a ${difficulty} level.`,
+      focusArea: 'Architecture & Problem Decomposition',
+      expectedKeyPoints: ['Requirements clarification', 'Trade-offs', 'Edge cases & testing'],
+    },
+    {
+      question: `Tell me about a tricky bug, bottleneck, or failure you faced in ${roleTitle} and how you diagnosed it.`,
+      focusArea: 'Debugging & Root-Cause Analysis',
+      expectedKeyPoints: ['Reproduction steps', 'Observability/logs', 'Prevention'],
+    },
+    {
+      question: `How do you ensure reliability, security, and maintainability when scaling ${roleTitle} work for real users?`,
+      focusArea: 'Reliability & Best Practices',
+      expectedKeyPoints: ['Validation & auth', 'Caching/rate limits', 'Monitoring'],
+    },
+    {
+      question: `If you had to explain a complex ${roleTitle} trade-off to a non-technical stakeholder, how would you frame it?`,
+      focusArea: 'Communication & Product Thinking',
+      expectedKeyPoints: ['Business impact', 'Clear analogy', 'Risk vs speed'],
+    },
+    {
+      question: `What metrics would you track in the first week after shipping a ${roleTitle} project?`,
+      focusArea: 'Metrics & Ownership',
+      expectedKeyPoints: ['Latency/error rate', 'User activation', 'Cost efficiency'],
+    },
+  ];
+  return pool.slice(0, Math.min(5, Math.max(1, Number(questionCount) || 3)));
+}
+
+export function buildDemoInterviewEvaluation({ question, answerText }) {
+  const wordCount = String(answerText || '').trim().split(/\s+/).filter(Boolean).length;
+  const score = wordCount >= 35 ? 9 : wordCount >= 18 ? 8 : wordCount >= 8 ? 7 : 5;
+  return {
+    isDemo: true,
+    score,
+    strengths:
+      wordCount >= 15
+        ? 'Clear, structured explanation with relevant practical detail.'
+        : 'Concise response that addresses the main prompt directly.',
+    improvements:
+      wordCount >= 25
+        ? 'Add one concrete metric or failure-mode trade-off to make your answer stand out.'
+        : 'Expand with a concrete example, trade-offs, and how you would verify the result.',
+    sampleAnswer: `In a ${question.focusArea || 'production'} scenario, I start by clarifying constraints and failure modes, pick the simplest reliable design, and validate it with metrics and automated tests.`,
+  };
+}

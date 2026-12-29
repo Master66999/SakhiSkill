@@ -5,6 +5,18 @@ import {
   isSarvamConfigured,
 } from '../config.js';
 import { extractJson, generateChatCompletion } from './sarvam.js';
+import { CircuitBreaker, withRetry } from './resilience.js';
+import { recordAiCall } from './metrics.js';
+
+const providerBreakers = {
+  sarvam: new CircuitBreaker({ name: 'sarvam', failureThreshold: 3, resetTimeoutMs: 30_000 }),
+  gemini: new CircuitBreaker({ name: 'gemini', failureThreshold: 3, resetTimeoutMs: 30_000 }),
+  patram: new CircuitBreaker({ name: 'patram', failureThreshold: 3, resetTimeoutMs: 30_000 }),
+};
+
+export function getProviderBreakerSnapshots() {
+  return Object.values(providerBreakers).map((b) => b.getSnapshot());
+}
 
 export function isAnyLlmConfigured() {
   return isSarvamConfigured() || isGeminiConfigured() || isPatramConfigured();
@@ -86,29 +98,54 @@ export async function generateTextWithFallback({
 
   if (isSarvamConfigured()) {
     try {
-      return await generateChatCompletion({
-        messages,
-        model: sarvamModel,
-        temperature,
-        maxTokens,
-      });
+      const res = await providerBreakers.sarvam.execute(() =>
+        withRetry(
+          () =>
+            generateChatCompletion({
+              messages,
+              model: sarvamModel,
+              temperature,
+              maxTokens,
+            }),
+          { maxAttempts: 2, baseDelayMs: 300 }
+        )
+      );
+      recordAiCall('sarvam', { ok: true, usage: res.usage });
+      return res;
     } catch (err) {
+      recordAiCall('sarvam', { ok: false });
       errors.push(`Sarvam: ${err.message}`);
     }
   }
 
   if (isGeminiConfigured()) {
     try {
-      return await callGeminiText({ messages, temperature, maxTokens });
+      const res = await providerBreakers.gemini.execute(() =>
+        withRetry(() => callGeminiText({ messages, temperature, maxTokens }), {
+          maxAttempts: 2,
+          baseDelayMs: 300,
+        })
+      );
+      recordAiCall('gemini', { ok: true });
+      return res;
     } catch (err) {
+      recordAiCall('gemini', { ok: false });
       errors.push(`Gemini: ${err.message}`);
     }
   }
 
   if (isPatramConfigured()) {
     try {
-      return await callPatramText({ messages, temperature, maxTokens });
+      const res = await providerBreakers.patram.execute(() =>
+        withRetry(() => callPatramText({ messages, temperature, maxTokens }), {
+          maxAttempts: 2,
+          baseDelayMs: 300,
+        })
+      );
+      recordAiCall('patram', { ok: true });
+      return res;
     } catch (err) {
+      recordAiCall('patram', { ok: false });
       errors.push(`Patram: ${err.message}`);
     }
   }

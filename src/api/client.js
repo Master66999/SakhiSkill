@@ -15,11 +15,73 @@ async function request(path, options = {}) {
 }
 
 export const api = {
+  getAuthMe: () => request('/auth/me'),
+  login: (payload) =>
+    request('/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  register: (payload) =>
+    request('/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  logout: () =>
+    request('/auth/logout', {
+      method: 'POST',
+    }),
+  getEntitlements: () => request('/account/entitlements'),
+  upgradePlan: (plan) =>
+    request('/account/upgrade', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ plan }),
+    }),
+  getCertificates: () => request('/certificates'),
+  issueCertificate: (courseId) =>
+    request('/certificates/issue', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ courseId }),
+    }),
+  verifyCertificate: (certId) => request(`/certificates/verify/${encodeURIComponent(certId)}`),
+  exportAccountData: () => request('/account/export'),
+  deleteAccount: () => request('/account', { method: 'DELETE' }),
+  getAdminOverview: () => request('/admin/overview'),
+  getInterviews: () => request('/interviews'),
+  startInterview: (payload) =>
+    request('/interviews/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  submitInterviewAnswer: (interviewId, payload) =>
+    request(`/interviews/${interviewId}/answer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  feynmanTeachBack: (lessonId, payload) =>
+    request(`/lessons/${lessonId}/feynman`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  getDueFlashcards: () => request('/flashcards/due'),
+
   getState: () => request('/state'),
   getHealth: () => request('/health'),
 
   generateCourse: (payload) =>
     request('/courses/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  generateCourseFromNotes: (payload) =>
+    request('/courses/from-notes', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
