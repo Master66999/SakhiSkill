@@ -520,3 +520,74 @@ test('Learning-science features: Notes-to-Quest, Socratic Tutor, Feynman Teach-B
   const fcBody = await fcRes.json();
   assert.ok(Array.isArray(fcBody.cards) && fcBody.cards.length > 0);
 });
+
+test('Profile settings & Coding Practice Arena (100+ problems + sandboxed test runner)', async (t) => {
+  const { server, baseUrl } = await startTestServer();
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+
+  const email = `prac_${Date.now()}@skillsaathi.test`;
+  const regRes = await fetch(`${baseUrl}/api/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Dev Learner', email, password: 'password123' }),
+  });
+  assert.equal(regRes.status, 201);
+  const cookies = regRes.headers.getSetCookie ? regRes.headers.getSetCookie() : [];
+  const authCookie = cookies.map((c) => c.split(';')[0]).find((c) => c.startsWith('skillsaathi_auth='));
+  const headers = { 'Content-Type': 'application/json', Cookie: authCookie };
+
+  // 1. Update profile & preferences
+  const profRes = await fetch(`${baseUrl}/api/account/profile`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify({
+      name: 'Dev Master',
+      bio: 'Practicing 100+ coding problems',
+      dailyGoalMinutes: 45,
+      avatarColor: '#BDEBFF',
+      preferences: { defaultTutorMode: 'socratic', autoSpeak: true },
+    }),
+  });
+  assert.equal(profRes.status, 200);
+  const profBody = await profRes.json();
+  assert.equal(profBody.user.name, 'Dev Master');
+  assert.equal(profBody.user.dailyGoalMinutes, 45);
+  assert.equal(profBody.user.preferences.defaultTutorMode, 'socratic');
+
+  // 2. Change password
+  const pwRes = await fetch(`${baseUrl}/api/account/password`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ currentPassword: 'password123', newPassword: 'newpassword456' }),
+  });
+  assert.equal(pwRes.status, 200);
+
+  // 3. Coding Practice Bank has >= 100 problems
+  const bankRes = await fetch(`${baseUrl}/api/practice/problems`, {
+    headers: { Cookie: authCookie },
+  });
+  assert.equal(bankRes.status, 200);
+  const bankBody = await bankRes.json();
+  assert.ok(bankBody.totalBankCount >= 100, `Expected >= 100 problems, got ${bankBody.totalBankCount}`);
+
+  // 4. Run failing solution then passing solution
+  const failRun = await fetch(`${baseUrl}/api/practice/run`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ problemId: 'js-beg-1', code: 'function solve(a, b) { return a - b; }' }),
+  });
+  assert.equal(failRun.status, 200);
+  const failBody = await failRun.json();
+  assert.equal(failBody.allPassed, false);
+
+  const passRun = await fetch(`${baseUrl}/api/practice/run`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ problemId: 'js-beg-1', code: 'function solve(a, b) { return a + b; }' }),
+  });
+  assert.equal(passRun.status, 200);
+  const passBody = await passRun.json();
+  assert.equal(passBody.allPassed, true);
+  assert.equal(passBody.passedCount, passBody.totalCount);
+  assert.equal(passBody.submissions['js-beg-1'].allPassed, true);
+});

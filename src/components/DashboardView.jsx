@@ -6,6 +6,7 @@ import {
   Briefcase,
   CheckCircle2,
   Clock,
+  Code2,
   Crown,
   Flame,
   Layers,
@@ -47,6 +48,7 @@ export default function DashboardView({
   onOpenTutor,
   onOpenQuiz,
   onOpenInterview,
+  onOpenPractice,
   onOpenFlashcards,
   onOpenAccount,
 }) {
@@ -149,6 +151,14 @@ export default function DashboardView({
           >
             <Briefcase className="w-4 h-4" />
             AI Interview
+          </button>
+          <button
+            type="button"
+            onClick={onOpenPractice}
+            className="tactile-btn bg-sky text-ink px-4 py-2.5 text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Code2 className="w-4 h-4" />
+            Coding Practice
           </button>
           <button
             type="button"

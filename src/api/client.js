@@ -39,6 +39,18 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ plan }),
     }),
+  updateProfile: (payload) =>
+    request('/account/profile', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  changePassword: (payload) =>
+    request('/account/password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
   getCertificates: () => request('/certificates'),
   issueCertificate: (courseId) =>
     request('/certificates/issue', {
@@ -70,6 +82,18 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   getDueFlashcards: () => request('/flashcards/due'),
+  getPracticeProblems: ({ level = 'All', track = 'All', search = '' } = {}) =>
+    request(
+      `/practice/problems?level=${encodeURIComponent(level)}&track=${encodeURIComponent(
+        track
+      )}&search=${encodeURIComponent(search)}`
+    ),
+  runPracticeCode: (payload) =>
+    request('/practice/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
 
   getState: () => request('/state'),
   getHealth: () => request('/health'),

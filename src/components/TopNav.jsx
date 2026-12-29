@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
-import { Globe, LogOut, User, X } from 'lucide-react';
+import React from 'react';
+import { Globe, LogOut, User } from 'lucide-react';
 
 const NAV_LINKS = [
   { id: 'dashboard', label: 'Dashboard' },
   { id: 'home', label: 'Voice' },
   { id: 'learn', label: 'Learn' },
+  { id: 'practice', label: 'Practice' },
   { id: 'tutor', label: 'Tutor' },
   { id: 'interview', label: 'Interview' },
   { id: 'quiz', label: 'Quiz' },
@@ -16,13 +17,10 @@ export default function TopNav({
   languages,
   language,
   onChangeLanguage,
-  sarvamConfigured,
   user,
   onLogout,
   onOpenAccount,
 }) {
-  const [showStatusInfo, setShowStatusInfo] = useState(false);
-
   const navItems =
     user?.role === 'admin'
       ? [...NAV_LINKS, { id: 'admin', label: 'Admin' }]
@@ -40,7 +38,7 @@ export default function TopNav({
           SkillSaathi
         </button>
 
-        {/* Nav Links + Language Switcher + Mode Pill */}
+        {/* Nav Links + Language Switcher + User Profile */}
         <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2 sm:gap-4 min-w-0 max-w-full">
           <nav aria-label="Main navigation" className="flex flex-wrap items-center gap-1 sm:gap-2">
             {navItems.map((item) => {
@@ -80,59 +78,21 @@ export default function TopNav({
             </select>
           </label>
 
-          {/* Demo / Live Mode Pill */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setShowStatusInfo((v) => !v)}
-              aria-expanded={showStatusInfo}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-colors ${
-                sarvamConfigured
-                  ? 'bg-green text-ink border-2 border-ink shadow-[0_2px_0_#17123A]'
-                  : 'border-2 border-dashed border-white/75 text-white hover:bg-white/10'
-              }`}
-            >
-              {sarvamConfigured ? 'Live Sarvam AI' : 'Demo mode'}
-            </button>
-
-            {showStatusInfo && (
-              <div
-                role="dialog"
-                aria-label="AI connection status"
-                className="absolute right-0 mt-2 w-72 tactile-card p-4 text-ink z-50"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="font-extrabold text-sm">
-                    {sarvamConfigured ? 'Sarvam AI is Live' : 'Demo Mode Active'}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowStatusInfo(false)}
-                    aria-label="Close status details"
-                    className="p-0.5 rounded-lg hover:bg-sky/50 cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-                <p className="text-xs text-muted mt-1.5 leading-relaxed">
-                  {sarvamConfigured
-                    ? 'Connected to Sarvam-105B (lessons & quizzes), Sarvam-105B-Conversations (tutor), Saaras v4 (speech-to-text), and Bulbul v4 (text-to-speech).'
-                    : 'SARVAM_API_KEY is missing in .env. Roadmaps, lessons, and quizzes show clearly labelled sample content, and live voice STT/TTS is disabled until a key is added.'}
-                </p>
-              </div>
-            )}
-          </div>
-
           {/* User Profile & Logout */}
           {user && (
-            <div className="inline-flex items-center gap-1.5 bg-surface text-ink rounded-full pl-3 pr-1.5 py-1 border-2 border-ink shadow-[0_2px_0_#17123A]">
+            <div className="inline-flex items-center gap-1.5 bg-surface text-ink rounded-full pl-2 pr-1.5 py-1 border-2 border-ink shadow-[0_2px_0_#17123A]">
               <button
                 type="button"
                 onClick={onOpenAccount}
                 className="inline-flex items-center gap-1.5 cursor-pointer hover:text-violet"
-                title="Account, Plan & Privacy"
+                title="Profile & Settings"
               >
-                <User className="w-3.5 h-3.5 text-violet shrink-0" aria-hidden="true" />
+                <span
+                  className="w-5 h-5 rounded-full border-2 border-ink flex items-center justify-center text-[10px] font-extrabold text-ink shrink-0"
+                  style={{ backgroundColor: user.avatarColor || '#FFD23F' }}
+                >
+                  {(user.name || 'L').charAt(0).toUpperCase()}
+                </span>
                 <span className="text-xs font-extrabold max-w-[90px] truncate">
                   {user.name?.split(' ')[0] || 'Learner'}
                 </span>

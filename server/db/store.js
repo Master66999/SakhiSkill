@@ -209,6 +209,20 @@ db.exec(`
     completed_at TEXT
   );
   CREATE INDEX IF NOT EXISTS idx_interviews_session ON interview_sessions(session_id, created_at);
+
+  CREATE TABLE IF NOT EXISTS practice_submissions (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    problem_id TEXT NOT NULL,
+    course_id TEXT,
+    code TEXT NOT NULL,
+    passed_count INTEGER NOT NULL,
+    total_count INTEGER NOT NULL,
+    all_passed INTEGER NOT NULL DEFAULT 0,
+    submitted_at TEXT NOT NULL,
+    UNIQUE (session_id, problem_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_practice_session ON practice_submissions(session_id, all_passed);
 `);
 
 for (const colSql of [
@@ -218,6 +232,10 @@ for (const colSql of [
   `ALTER TABLE users ADD COLUMN plan TEXT NOT NULL DEFAULT 'free'`,
   `ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'learner'`,
   `ALTER TABLE users ADD COLUMN org_id TEXT`,
+  `ALTER TABLE users ADD COLUMN bio TEXT`,
+  `ALTER TABLE users ADD COLUMN daily_goal_minutes INTEGER NOT NULL DEFAULT 20`,
+  `ALTER TABLE users ADD COLUMN avatar_color TEXT NOT NULL DEFAULT '#FFD23F'`,
+  `ALTER TABLE users ADD COLUMN preferences_json TEXT`,
 ]) {
   try {
     db.exec(colSql);
@@ -804,6 +822,14 @@ function verifyPassword(password, storedHash) {
 
 function toPublicUser(row) {
   if (!row) return null;
+  let preferences = { defaultTutorMode: 'standard', autoSpeak: false, streakReminders: true, weeklyDigest: true };
+  if (row.preferences_json) {
+    try {
+      preferences = { ...preferences, ...JSON.parse(row.preferences_json) };
+    } catch {
+      // Ignore malformed JSON
+    }
+  }
   return {
     id: row.id,
     name: row.name,
@@ -812,6 +838,10 @@ function toPublicUser(row) {
     plan: row.plan || 'free',
     role: row.role || 'learner',
     orgId: row.org_id || null,
+    bio: row.bio || '',
+    dailyGoalMinutes: Number(row.daily_goal_minutes || 20),
+    avatarColor: row.avatar_color || '#FFD23F',
+    preferences,
     createdAt: row.created_at,
   };
 }
@@ -970,6 +1000,49 @@ export function updateUserRole(userId, role) {
   const safeRole = role === 'admin' ? 'admin' : 'learner';
   db.prepare('UPDATE users SET role = ? WHERE id = ?').run(safeRole, userId);
   return getUserById(userId);
+}
+
+export function updateUserProfile(
+  userId,
+  { name, bio, preferredLanguage, dailyGoalMinutes, avatarColor, preferences }
+) {
+  const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  if (!existing) {
+    const err = new Error('User not found.');
+    err.status = 404;
+    throw err;
+  }
+  const nextName = name !== undefined ? String(name).trim().slice(0, 60) : existing.name;
+  const nextBio = bio !== undefined ? String(bio).trim().slice(0, 240) : existing.bio || '';
+  const nextLang = preferredLanguage || existing.preferred_language || 'en-IN';
+  const nextGoal =
+    dailyGoalMinutes !== undefined
+      ? Math.min(180, Math.max(10, Math.round(Number(dailyGoalMinutes) || 20)))
+      : Number(existing.daily_goal_minutes || 20);
+  const nextColor = avatarColor || existing.avatar_color || '#FFD23F';
+  const currentPrefs = toPublicUser(existing).preferences;
+  const nextPrefs = preferences ? { ...currentPrefs, ...preferences } : currentPrefs;
+
+  db.prepare(
+    `UPDATE users
+     SET name = ?, bio = ?, preferred_language = ?, daily_goal_minutes = ?, avatar_color = ?, preferences_json = ?
+     WHERE id = ?`
+  ).run(nextName, nextBio, nextLang, nextGoal, nextColor, JSON.stringify(nextPrefs), userId);
+
+  return getUserById(userId);
+}
+
+export function changeUserPassword(userId, { currentPassword, newPassword }) {
+  const row = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  if (!row || !verifyPassword(currentPassword, row.password_hash)) {
+    const err = new Error('Current password is incorrect.');
+    err.status = 401;
+    err.name = 'InvalidCredentials';
+    throw err;
+  }
+  const nextHash = hashPassword(newPassword);
+  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(nextHash, userId);
+  return true;
 }
 
 export async function issueCertificate({ userId, courseId }) {
@@ -1257,4 +1330,52 @@ export function updateInterviewSession(
     sessionId
   );
   return getInterviewSession(sessionId, interviewId);
+}
+
+export function savePracticeSubmission(
+  sessionId,
+  { problemId, courseId = null, code, passedCount, totalCount, allPassed }
+) {
+  const submittedAt = new Date().toISOString();
+  const id = uid('prac');
+  db.prepare(
+    `INSERT INTO practice_submissions
+      (id, session_id, problem_id, course_id, code, passed_count, total_count, all_passed, submitted_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(session_id, problem_id) DO UPDATE SET
+       code = excluded.code,
+       passed_count = MAX(practice_submissions.passed_count, excluded.passed_count),
+       total_count = excluded.total_count,
+       all_passed = MAX(practice_submissions.all_passed, excluded.all_passed),
+       submitted_at = excluded.submitted_at`
+  ).run(
+    id,
+    sessionId,
+    problemId,
+    courseId,
+    code,
+    passedCount,
+    totalCount,
+    allPassed ? 1 : 0,
+    submittedAt
+  );
+}
+
+export function listPracticeSubmissions(sessionId) {
+  const rows = db
+    .prepare('SELECT * FROM practice_submissions WHERE session_id = ?')
+    .all(sessionId);
+  const map = {};
+  for (const r of rows) {
+    map[r.problem_id] = {
+      problemId: r.problem_id,
+      courseId: r.course_id,
+      code: r.code,
+      passedCount: Number(r.passed_count),
+      totalCount: Number(r.total_count),
+      allPassed: Boolean(r.all_passed),
+      submittedAt: r.submitted_at,
+    };
+  }
+  return map;
 }

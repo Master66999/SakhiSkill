@@ -1,5 +1,7 @@
+import vm from 'node:vm';
 import express from 'express';
 import multer from 'multer';
+import { getProblemById, listProblems } from '../services/codingBank.js';
 import {
   config,
   getLanguageMeta,
@@ -346,6 +348,50 @@ router.post('/account/upgrade', (req, res) => {
     const plan = String(req.body?.plan || 'pro').toLowerCase();
     const user = store.updateUserPlan(req.userId, plan);
     return res.json({ user, entitlements: store.getUserEntitlements(req.userId) });
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+router.patch('/account/profile', (req, res) => {
+  if (!req.userId) {
+    return res.status(401).json({ error: 'Authentication required.', code: 'Unauthorized' });
+  }
+  try {
+    const { name, bio, preferredLanguage, dailyGoalMinutes, avatarColor, preferences } =
+      req.body || {};
+    if (name !== undefined && (typeof name !== 'string' || name.trim().length < 2)) {
+      return res.status(400).json({ error: 'Name must be at least 2 characters.' });
+    }
+    if (preferredLanguage !== undefined && !isSupportedLanguage(preferredLanguage)) {
+      return res.status(400).json({ error: 'Unsupported language code.' });
+    }
+    const user = store.updateUserProfile(req.userId, {
+      name,
+      bio,
+      preferredLanguage,
+      dailyGoalMinutes,
+      avatarColor,
+      preferences,
+    });
+    return res.json({ user });
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+router.post('/account/password', (req, res) => {
+  if (!req.userId) {
+    return res.status(401).json({ error: 'Authentication required.', code: 'Unauthorized' });
+  }
+  try {
+    const currentPassword = String(req.body?.currentPassword || '');
+    const newPassword = String(req.body?.newPassword || '');
+    if (!currentPassword || newPassword.length < 6 || newPassword.length > 128) {
+      return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+    }
+    store.changeUserPassword(req.userId, { currentPassword, newPassword });
+    return res.json({ updated: true });
   } catch (err) {
     return handleApiError(res, err);
   }
@@ -801,6 +847,140 @@ router.get('/flashcards/due', async (req, res) => {
     }
 
     return res.json({ cards: interleaved, totalDueLessons: dueIds.size });
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+// ---------------- Coding Practice Arena (100+ Problems & Test Runner) ----------------
+
+function deepEqual(a, b) {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== typeof b || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    if (a.length !== b.length) return false;
+    return a.every((v, i) => deepEqual(v, b[i]));
+  }
+  if (typeof a === 'object') {
+    const ka = Object.keys(a);
+    const kb = Object.keys(b);
+    if (ka.length !== kb.length) return false;
+    return ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && deepEqual(a[k], b[k]));
+  }
+  return false;
+}
+
+function runProblemTests(problem, code) {
+  const results = [];
+  let fn;
+  try {
+    const sandbox = Object.create(null);
+    const script = new vm.Script(`${code}\n;typeof ${problem.fnName} === 'function' ? ${problem.fnName} : null;`);
+    fn = script.runInNewContext(sandbox, { timeout: 500 });
+    if (typeof fn !== 'function') {
+      return {
+        compileError: `Function "${problem.fnName}" not found. Make sure you define function ${problem.fnName}(...)`,
+        passedCount: 0,
+        totalCount: problem.testCases.length,
+        allPassed: false,
+        results: [],
+      };
+    }
+  } catch (err) {
+    return {
+      compileError: err.message,
+      passedCount: 0,
+      totalCount: problem.testCases.length,
+      allPassed: false,
+      results: [],
+    };
+  }
+
+  let passedCount = 0;
+  for (const tc of problem.testCases) {
+    try {
+      const clonedArgs = JSON.parse(JSON.stringify(tc.args));
+      const actual = fn(...clonedArgs);
+      const passed = deepEqual(actual, tc.expected);
+      if (passed) passedCount += 1;
+      results.push({
+        description: tc.description,
+        passed,
+        expected: tc.expected,
+        actual: actual === undefined ? 'undefined' : actual,
+      });
+    } catch (err) {
+      results.push({
+        description: tc.description,
+        passed: false,
+        expected: tc.expected,
+        actual: `Error: ${err.message}`,
+      });
+    }
+  }
+
+  return {
+    compileError: null,
+    passedCount,
+    totalCount: problem.testCases.length,
+    allPassed: passedCount === problem.testCases.length,
+    results,
+  };
+}
+
+router.get('/practice/problems', (req, res) => {
+  const level = req.query.level ? String(req.query.level) : 'All';
+  const track = req.query.track ? String(req.query.track) : 'All';
+  const search = req.query.search ? String(req.query.search) : '';
+  const problems = listProblems({ level, track, search });
+  const submissions = store.listPracticeSubmissions(req.sessionId);
+  const solvedCount = Object.values(submissions).filter((s) => s.allPassed).length;
+
+  return res.json({
+    problems,
+    submissions,
+    totalBankCount: listProblems().length,
+    solvedCount,
+  });
+});
+
+router.post('/practice/run', (req, res) => {
+  try {
+    const problemId = String(req.body?.problemId || '').trim();
+    const courseId = req.body?.courseId ? String(req.body.courseId).trim() : null;
+    const code = String(req.body?.code || '');
+
+    const problem = getProblemById(problemId);
+    if (!problem) {
+      return res.status(404).json({ error: 'Practice problem not found.' });
+    }
+    if (!code.trim() || code.length > 10_000) {
+      return res.status(400).json({ error: 'Code must be between 1 and 10,000 characters.' });
+    }
+
+    const runResult = runProblemTests(problem, code);
+    store.savePracticeSubmission(req.sessionId, {
+      problemId,
+      courseId,
+      code,
+      passedCount: runResult.passedCount,
+      totalCount: runResult.totalCount,
+      allPassed: runResult.allPassed,
+    });
+
+    if (runResult.allPassed) {
+      store.trackEvent(req.userId || req.sessionId, 'practice_problem_solved', {
+        problemId,
+        level: problem.level,
+        track: problem.track,
+      });
+    }
+
+    return res.json({
+      ...runResult,
+      submissions: store.listPracticeSubmissions(req.sessionId),
+    });
   } catch (err) {
     return handleApiError(res, err);
   }

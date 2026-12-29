@@ -8,6 +8,7 @@ import DashboardView from './components/DashboardView.jsx';
 import AccountModal from './components/AccountModal.jsx';
 import AdminConsoleView from './components/AdminConsoleView.jsx';
 import InterviewView from './components/InterviewView.jsx';
+import PracticeView from './components/PracticeView.jsx';
 import FlashcardsModal from './components/FlashcardsModal.jsx';
 import HomeView from './components/HomeView.jsx';
 import CourseBuilderView from './components/CourseBuilderView.jsx';
@@ -259,10 +260,13 @@ export default function App() {
             onOpenTutor={() => setActiveTab('tutor')}
             onOpenQuiz={() => setActiveTab('quiz')}
             onOpenInterview={() => setActiveTab('interview')}
+            onOpenPractice={() => setActiveTab('practice')}
             onOpenFlashcards={() => setShowFlashcardsModal(true)}
             onOpenAccount={() => setShowAccountModal(true)}
           />
         )}
+
+        {activeTab === 'practice' && <PracticeView activeCourse={activeCourse} />}
 
         {activeTab === 'interview' && (
           <InterviewView language={language} sarvamConfigured={state.sarvamConfigured} />
@@ -355,6 +359,7 @@ export default function App() {
       {showAccountModal && (
         <AccountModal
           user={user}
+          languages={state.languages}
           onClose={() => setShowAccountModal(false)}
           onUserUpdated={(updated) => setUser(updated)}
           onAccountDeleted={() => {
