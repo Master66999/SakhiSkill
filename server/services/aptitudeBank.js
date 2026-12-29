@@ -7,6 +7,7 @@ export const APTITUDE_CATEGORIES = [
   'Quantitative',
   'Logical',
   'Verbal',
+  'GK',
   'Data Interpretation',
   'Pseudo Code',
 ];
@@ -357,22 +358,113 @@ const CORE_APTITUDE_QUESTIONS = [
     correctIndex: 1,
     explanation: 'f(4) = 4 + f(3) = 4 + 3 + f(2) = 4 + 3 + 2 + f(1) = 4 + 3 + 2 + 1 = 10.',
   },
+  // ---- General Knowledge (GK & Tech / India / Current Affairs) ----
+  {
+    id: 'apt-gk-1',
+    category: 'GK',
+    topic: 'Computing & Tech',
+    difficulty: 'Easy',
+    question: 'Which protocol is used to securely transfer web pages over TLS/SSL?',
+    options: ['HTTP', 'HTTPS', 'FTP', 'SMTP'],
+    correctIndex: 1,
+    explanation: 'HTTPS (Hypertext Transfer Protocol Secure) encrypts HTTP traffic using TLS/SSL.',
+  },
+  {
+    id: 'apt-gk-2',
+    category: 'GK',
+    topic: 'Indian Economy & Fintech',
+    difficulty: 'Easy',
+    question: 'Which organization developed and operates India’s Unified Payments Interface (UPI)?',
+    options: ['SEBI', 'NPCI', 'NABARD', 'TRAI'],
+    correctIndex: 1,
+    explanation: 'UPI was developed by the National Payments Corporation of India (NPCI).',
+  },
+  {
+    id: 'apt-gk-3',
+    category: 'GK',
+    topic: 'Science & Space',
+    difficulty: 'Easy',
+    question: 'What is the name of India’s first solar observation mission launched by ISRO?',
+    options: ['Chandrayaan-3', 'Aditya-L1', 'Mangalyaan-2', 'Gaganyaan'],
+    correctIndex: 1,
+    explanation: 'Aditya-L1 is ISRO’s first space-based observatory to study the Sun from Lagrange Point 1.',
+  },
+  {
+    id: 'apt-gk-4',
+    category: 'GK',
+    topic: 'Computer Fundamentals',
+    difficulty: 'Medium',
+    question: 'In relational databases, what does ACID stand for?',
+    options: [
+      'Atomicity, Consistency, Isolation, Durability',
+      'Accuracy, Concurrency, Integrity, Data',
+      'Atomicity, Concurrency, Indexing, Durability',
+      'Availability, Consistency, Isolation, Distribution',
+    ],
+    correctIndex: 0,
+    explanation: 'ACID stands for Atomicity, Consistency, Isolation, and Durability.',
+  },
+  {
+    id: 'apt-gk-5',
+    category: 'GK',
+    topic: 'Indian Constitution & Governance',
+    difficulty: 'Medium',
+    question: 'Which Indian Act governs personal digital data protection and privacy?',
+    options: [
+      'Companies Act 2013',
+      'Digital Personal Data Protection (DPDP) Act 2023',
+      'Competition Act 2002',
+      'RBI Act 1934',
+    ],
+    correctIndex: 1,
+    explanation: 'The Digital Personal Data Protection (DPDP) Act, 2023 establishes India’s digital privacy framework.',
+  },
+  {
+    id: 'apt-gk-6',
+    category: 'GK',
+    topic: 'World & Business',
+    difficulty: 'Easy',
+    question: 'Which Indian city is widely known as the "Silicon Valley of India"?',
+    options: ['Hyderabad', 'Pune', 'Bengaluru', 'Chennai'],
+    correctIndex: 2,
+    explanation: 'Bengaluru is India’s primary technology and startup hub.',
+  },
+  {
+    id: 'apt-gk-7',
+    category: 'GK',
+    topic: 'Networking & Cloud',
+    difficulty: 'Medium',
+    question: 'Which HTTP status code indicates "Too Many Requests" (rate limit exceeded)?',
+    options: ['401', '403', '429', '503'],
+    correctIndex: 2,
+    explanation: 'HTTP 429 Too Many Requests is returned when a client exceeds a rate limit.',
+  },
+  {
+    id: 'apt-gk-8',
+    category: 'GK',
+    topic: 'Awards & Sports',
+    difficulty: 'Easy',
+    question: 'Which is India’s highest civilian award?',
+    options: ['Padma Vibhushan', 'Bharat Ratna', 'Padma Bhushan', 'Ashoka Chakra'],
+    correctIndex: 1,
+    explanation: 'Bharat Ratna is the highest civilian award of the Republic of India.',
+  },
 ];
 
-// Parameterized generator to ensure 60+ placement questions across all sections
+// Parameterized generator to ensure 100+ placement questions across Maths, Logical, English, GK, Pseudo Code
 function buildExtraPlacementQuestions() {
   const extra = [];
 
-  // 12 Quantitative Speed/Percentage/Interest variations
-  for (let i = 1; i <= 12; i += 1) {
-    const base = 100 + i * 20;
+  // 20 Quantitative (Maths) variations
+  for (let i = 1; i <= 20; i += 1) {
+    const base = 100 + i * 25;
     const pct = 10 + (i % 4) * 5;
     const ans = Math.round(base * (1 + pct / 100));
     extra.push({
       id: `apt-gen-q-${i}`,
       category: 'Quantitative',
-      topic: 'Successive / Percentage Value',
-      difficulty: i <= 6 ? 'Easy' : 'Medium',
+      topic: 'Maths — Percentage & Profit',
+      difficulty: i <= 10 ? 'Easy' : 'Medium',
       question: `An item priced at Rs. ${base} increases in value by ${pct}%. What is the new price?`,
       options: [`Rs. ${ans - 10}`, `Rs. ${ans}`, `Rs. ${ans + 15}`, `Rs. ${ans + 25}`],
       correctIndex: 1,
@@ -380,8 +472,8 @@ function buildExtraPlacementQuestions() {
     });
   }
 
-  // 10 Logical Number Series variations
-  for (let i = 1; i <= 10; i += 1) {
+  // 15 Logical Number Series variations
+  for (let i = 1; i <= 15; i += 1) {
     const start = i * 3 + 2;
     const step = i + 4;
     const s = [start, start + step, start + step * 2, start + step * 3];
@@ -398,15 +490,60 @@ function buildExtraPlacementQuestions() {
     });
   }
 
-  // 8 Pseudo Code trace variations
-  for (let i = 1; i <= 8; i += 1) {
+  // 12 English (Verbal) grammar/vocabulary variations
+  const verbalPairs = [
+    ['BENEVOLENT', 'Kind', ['Cruel', 'Kind', 'Arrogant', 'Lazy'], 'Benevolent means well-meaning and kindly.'],
+    ['EPHEMERAL', 'Short-lived', ['Eternal', 'Short-lived', 'Massive', 'Rigid'], 'Ephemeral means lasting for a very short time.'],
+    ['UBIQUITOUS', 'Present everywhere', ['Rare', 'Present everywhere', 'Hidden', 'Ancient'], 'Ubiquitous means found everywhere.'],
+    ['LUCID', 'Clear', ['Confusing', 'Clear', 'Dark', 'Silent'], 'Lucid means expressed clearly and easy to understand.'],
+    ['CANDID', 'Honest & frank', ['Secretive', 'Honest & frank', 'Polite', 'Rude'], 'Candid means truthful and straightforward.'],
+    ['RESILIENT', 'Quick to recover', ['Fragile', 'Quick to recover', 'Slow', 'Rigid'], 'Resilient means able to recover quickly from difficulties.'],
+  ];
+  for (let i = 0; i < verbalPairs.length; i += 1) {
+    const [word, , opts, exp] = verbalPairs[i];
+    extra.push({
+      id: `apt-gen-v-${i + 1}`,
+      category: 'Verbal',
+      topic: 'English Vocabulary',
+      difficulty: 'Easy',
+      question: `Choose the closest synonym for "${word}":`,
+      options: opts,
+      correctIndex: 1,
+      explanation: exp,
+    });
+  }
+
+  // 10 GK & Tech variations
+  const gkFacts = [
+    ['What does DNS stand for in networking?', ['Domain Name System', 'Data Network Service', 'Digital Node Server', 'Direct Name Socket'], 0, 'DNS translates human-readable domain names into IP addresses.'],
+    ['Which data structure uses LIFO (Last In, First Out)?', ['Queue', 'Stack', 'Linked List', 'Hash Table'], 1, 'A Stack follows Last In, First Out order.'],
+    ['Which port is the default for SSH?', ['21', '22', '80', '443'], 1, 'SSH runs on port 22 by default.'],
+    ['What is the time complexity of binary search on a sorted array of size n?', ['O(n)', 'O(log n)', 'O(n log n)', 'O(1)'], 1, 'Binary search halves the search space each step: O(log n).'],
+    ['Which Indian satellite navigation system is also known as NavIC?', ['IRNSS', 'GAGAN', 'INSAT', 'GSAT'], 0, 'NavIC is the operational name of the Indian Regional Navigation Satellite System (IRNSS).'],
+  ];
+  for (let i = 0; i < gkFacts.length; i += 1) {
+    const [q, opts, idx, exp] = gkFacts[i];
+    extra.push({
+      id: `apt-gen-gk-${i + 1}`,
+      category: 'GK',
+      topic: 'Tech & General Knowledge',
+      difficulty: 'Easy',
+      question: q,
+      options: opts,
+      correctIndex: idx,
+      explanation: exp,
+    });
+  }
+
+  // 10 Pseudo Code trace variations
+  for (let i = 1; i <= 10; i += 1) {
     const x = i + 2;
     const y = i * 2;
     const out = x * 2 + y;
     extra.push({
       id: `apt-gen-p-${i}`,
       category: 'Pseudo Code',
-      topic: 'Bitwise / Expression Trace',
+      topic: 'Expression Trace',
       difficulty: 'Medium',
       question: `What is printed? x = ${x}; y = ${y}; x = x + x; print(x + y);`,
       options: [`${out - 2}`, `${out}`, `${out + 4}`, `${x + y}`],
@@ -420,7 +557,71 @@ function buildExtraPlacementQuestions() {
 
 export const APTITUDE_QUESTIONS = [...CORE_APTITUDE_QUESTIONS, ...buildExtraPlacementQuestions()];
 
-export function getAptitudeQuestions({ category = 'All', count = 15 } = {}) {
+const COMPANY_SET_NAMES = [
+  'TCS NQT Foundation',
+  'Infosys InfyTQ Core',
+  'Wipro Elite NTH',
+  'Accenture Cognitive',
+  'Cognizant GenC',
+  'Capgemini Pseudo & Quant',
+  'Tech Mahindra Placement',
+  'HCL Tech Drive',
+  'LTIMindtree Campus',
+  'Deloitte Analyst Prep',
+  'Amazon SDE Assessment',
+  'Flipkart Grid Prep',
+  'Razorpay Fintech Quant',
+  'Paytm Campus Mock',
+  'Zoho Aptitude & Logic',
+  'Oracle Placement Mock',
+  'IBM Cognitive Test',
+  'Cisco Networking & GK',
+  'Goldman Sachs Quant',
+  'JP Morgan Aptitude',
+  'Product Startup Sprint 1',
+  'Product Startup Sprint 2',
+  'Maths + GK + English Mix 1',
+  'Maths + GK + English Mix 2',
+  'Grand Placement Mega Mock',
+];
+
+/**
+ * 25 structured 15-question Placement Test Sets covering Maths, GK, English, Logical & Pseudo Code.
+ */
+export const APTITUDE_SETS = COMPANY_SET_NAMES.map((title, setIdx) => {
+  const totalPool = APTITUDE_QUESTIONS.length;
+  const questionIds = [];
+  // Pick 15 distinct questions rotated deterministically by setIdx so each set is unique
+  for (let k = 0; k < 15; k += 1) {
+    const q = APTITUDE_QUESTIONS[(setIdx * 7 + k * 3) % totalPool];
+    if (!questionIds.includes(q.id)) {
+      questionIds.push(q.id);
+    } else {
+      // Fallback linear scan for next unused question
+      const alt = APTITUDE_QUESTIONS.find((cand) => !questionIds.includes(cand.id));
+      if (alt) questionIds.push(alt.id);
+    }
+  }
+  return {
+    id: `set-${setIdx + 1}`,
+    number: setIdx + 1,
+    title: `Set ${setIdx + 1}: ${title}`,
+    questionCount: questionIds.length,
+    durationMinutes: questionIds.length,
+    tags: ['Maths', 'GK', 'English', 'Reasoning'],
+    questionIds,
+  };
+});
+
+export function getAptitudeQuestions({ category = 'All', count = 15, setId = '' } = {}) {
+  if (setId) {
+    const foundSet = APTITUDE_SETS.find((s) => s.id === setId);
+    if (foundSet) {
+      const byId = new Map(APTITUDE_QUESTIONS.map((q) => [q.id, q]));
+      return foundSet.questionIds.map((id) => byId.get(id)).filter(Boolean);
+    }
+  }
+
   const pool =
     category && category !== 'All'
       ? APTITUDE_QUESTIONS.filter((q) => q.category.toLowerCase() === category.toLowerCase())

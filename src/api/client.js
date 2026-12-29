@@ -75,6 +75,10 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
+  finishInterview: (interviewId) =>
+    request(`/interviews/${interviewId}/finish`, {
+      method: 'POST',
+    }),
   feynmanTeachBack: (lessonId, payload) =>
     request(`/lessons/${lessonId}/feynman`, {
       method: 'POST',
@@ -94,9 +98,12 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
-  getAptitudeQuestions: ({ category = 'All', count = 15 } = {}) =>
+  getAptitudeSets: () => request('/aptitude/sets'),
+  getAptitudeQuestions: ({ category = 'All', count = 15, setId = '' } = {}) =>
     request(
-      `/aptitude/questions?category=${encodeURIComponent(category)}&count=${encodeURIComponent(count)}`
+      `/aptitude/questions?category=${encodeURIComponent(category)}&count=${encodeURIComponent(
+        count
+      )}&setId=${encodeURIComponent(setId)}`
     ),
   getAptitudeHistory: () => request('/aptitude/history'),
   submitAptitudeTest: (payload) =>

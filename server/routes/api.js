@@ -5,6 +5,7 @@ import { getProblemById, listProblems } from '../services/codingBank.js';
 import {
   APTITUDE_CATEGORIES,
   APTITUDE_QUESTIONS,
+  APTITUDE_SETS,
   getAptitudeQuestions,
   gradeAptitudeAttempt,
 } from '../services/aptitudeBank.js';
@@ -50,6 +51,7 @@ import { buildReferenceLinks, mergeReferenceSources } from '../services/referenc
 import { coalesceInFlight } from '../services/resilience.js';
 import { isSupabaseConfigured } from '../db/supabaseStore.js';
 import {
+  buildDemoAdaptiveFollowUp,
   buildDemoCourse,
   buildDemoInterviewEvaluation,
   buildDemoInterviewQuestions,
@@ -507,7 +509,18 @@ router.post('/interviews/start', quizGenLimiter, async (req, res) => {
       ? req.body.difficulty
       : 'Mid-Level';
     const language = isSupportedLanguage(req.body?.language) ? req.body.language : 'en-IN';
-    const questionCount = Math.min(5, Math.max(2, Math.round(Number(req.body?.questionCount) || 3)));
+    const durationMinutes = [10, 20, 30].includes(Number(req.body?.durationMinutes))
+      ? Number(req.body.durationMinutes)
+      : 30;
+    const adaptive = req.body?.adaptive !== false;
+    const maxQuestions = adaptive
+      ? durationMinutes >= 30
+        ? 8
+        : durationMinutes >= 20
+        ? 6
+        : 4
+      : Math.min(8, Math.max(2, Math.round(Number(req.body?.questionCount) || 3)));
+    const initialCount = adaptive ? 1 : maxQuestions;
 
     if (roleTitle.length < 2 || roleTitle.length > 80) {
       return res.status(400).json({ error: 'Role or topic must be between 2 and 80 characters.' });
@@ -518,14 +531,14 @@ router.post('/interviews/start', quizGenLimiter, async (req, res) => {
       roleTitle,
       difficulty,
       language: langMeta.code,
-      questionCount,
+      questionCount: initialCount,
     });
     let questions;
     let isDemo = false;
     let cachedHit = false;
 
     if (!isAnyLlmConfigured()) {
-      questions = buildDemoInterviewQuestions({ roleTitle, difficulty, questionCount });
+      questions = buildDemoInterviewQuestions({ roleTitle, difficulty, questionCount: initialCount });
       isDemo = true;
     } else {
       const cachedQuestions = !req.body?.force ? await cacheGet(interviewCacheKey) : null;
@@ -541,7 +554,7 @@ router.post('/interviews/start', quizGenLimiter, async (req, res) => {
             messages: [
               {
                 role: 'system',
-                content: `You are a senior technical interviewer. Generate ${questionCount} realistic ${difficulty} interview questions for "${roleTitle}".
+                content: `You are a senior technical interviewer. Generate ${initialCount} realistic ${difficulty} interview question(s) for "${roleTitle}".
 Write in ${langMeta.name} (${langMeta.nativeName}) keeping technical terms accurate.
 Return ONLY valid JSON:
 {
@@ -556,15 +569,15 @@ Return ONLY valid JSON:
               },
               {
                 role: 'user',
-                content: `Role/Topic: ${roleTitle}\nDifficulty: ${difficulty}\nCount: ${questionCount}`,
+                content: `Role/Topic: ${roleTitle}\nDifficulty: ${difficulty}\nCount: ${initialCount}`,
               },
             ],
           })
         );
         questions =
           Array.isArray(parsed?.questions) && parsed.questions.length > 0
-            ? parsed.questions.slice(0, questionCount)
-            : buildDemoInterviewQuestions({ roleTitle, difficulty, questionCount });
+            ? parsed.questions.slice(0, initialCount)
+            : buildDemoInterviewQuestions({ roleTitle, difficulty, questionCount: initialCount });
         if (Array.isArray(parsed?.questions) && parsed.questions.length > 0) {
           await cacheSet(interviewCacheKey, questions, 60 * 60 * 24 * 7);
         }
@@ -580,6 +593,9 @@ Return ONLY valid JSON:
       difficulty,
       language: langMeta.code,
       questions,
+      durationMinutes,
+      adaptive,
+      maxQuestions,
     });
     store.trackEvent(req.userId || req.sessionId, 'interview_started', {
       interviewId: interview.id,
@@ -673,13 +689,72 @@ Return ONLY valid JSON:
     });
     nextTurns.sort((a, b) => a.questionIndex - b.questionIndex);
 
-    const allAnswered = nextTurns.length >= interview.questions.length;
+    // Adaptive Follow-Up: generate the next question dynamically based on the candidate's answer
+    const nextQuestions = [...(interview.questions || [])];
+    const maxQs = interview.maxQuestions || nextQuestions.length;
+    if (interview.adaptive && nextTurns.length < maxQs && nextQuestions.length <= nextTurns.length) {
+      let followUp;
+      if (!isAnyLlmConfigured()) {
+        followUp = buildDemoAdaptiveFollowUp({
+          roleTitle: interview.roleTitle,
+          answerText,
+          score: evaluation.score,
+          turnNumber: nextTurns.length,
+        });
+      } else {
+        const { data: nextParsed } = await generateStructuredJson({
+          sarvamModel: config.models.tutor,
+          tier: 'fast',
+          temperature: 0.45,
+          maxTokens: 500,
+          messages: [
+            {
+              role: 'system',
+              content: `You are a senior interviewer conducting an adaptive ${interview.difficulty} interview for "${interview.roleTitle}".
+Based on the candidate's previous answer (scored ${evaluation.score}/10), generate ONE targeted follow-up question in ${langMeta.name} (${langMeta.nativeName}) that probes deeper into what they said (or steps down to fundamentals if score <= 5, or escalates to scale/trade-offs if score >= 8).
+Return ONLY valid JSON:
+{
+  "question": "Targeted follow-up question",
+  "focusArea": "2-4 word focus area",
+  "expectedKeyPoints": ["Point 1", "Point 2"],
+  "adaptiveReason": "1-sentence reason why this follows up on their answer"
+}`,
+            },
+            {
+              role: 'user',
+              content: `Previous Question: ${question.question}\nCandidate Answer: ${answerText}\nScore: ${evaluation.score}/10`,
+            },
+          ],
+        });
+        followUp = nextParsed?.question
+          ? {
+              question: String(nextParsed.question),
+              focusArea: String(nextParsed.focusArea || 'Adaptive Follow-Up'),
+              expectedKeyPoints: Array.isArray(nextParsed.expectedKeyPoints)
+                ? nextParsed.expectedKeyPoints
+                : ['Trade-offs', 'Concrete example'],
+              adaptiveReason: String(
+                nextParsed.adaptiveReason || `Follow-up based on your Round ${nextTurns.length} response.`
+              ),
+            }
+          : buildDemoAdaptiveFollowUp({
+              roleTitle: interview.roleTitle,
+              answerText,
+              score: evaluation.score,
+              turnNumber: nextTurns.length,
+            });
+      }
+      nextQuestions.push(followUp);
+    }
+
+    const allAnswered = nextTurns.length >= (interview.adaptive ? maxQs : nextQuestions.length);
     const avgOutOfTen =
       nextTurns.reduce((sum, t) => sum + Number(t.score || 0), 0) / Math.max(1, nextTurns.length);
     const overallScore = allAnswered ? Math.round(avgOutOfTen * 10) : null;
     const verdict = allAnswered ? computeInterviewVerdict(overallScore) : null;
 
     const updated = store.updateInterviewSession(req.sessionId, interviewId, {
+      questions: nextQuestions,
       turns: nextTurns,
       overallScore,
       verdict,
@@ -700,6 +775,37 @@ Return ONLY valid JSON:
       evaluation,
       isDemo,
     });
+  } catch (err) {
+    return handleApiError(res, err);
+  }
+});
+
+router.post('/interviews/:interviewId/finish', (req, res) => {
+  try {
+    const interviewId = String(req.params.interviewId || '').trim();
+    if (!ID_RE.test(interviewId)) {
+      return res.status(400).json({ error: 'Invalid interview ID.' });
+    }
+    const interview = store.getInterviewSession(req.sessionId, interviewId);
+    if (!interview) {
+      return res.status(404).json({ error: 'Interview session not found.' });
+    }
+    const turns = interview.turns || [];
+    const avgOutOfTen =
+      turns.length > 0
+        ? turns.reduce((sum, t) => sum + Number(t.score || 0), 0) / turns.length
+        : 0;
+    const overallScore = Math.round(avgOutOfTen * 10);
+    const verdict = computeInterviewVerdict(overallScore);
+
+    const updated = store.updateInterviewSession(req.sessionId, interviewId, {
+      turns,
+      overallScore,
+      verdict,
+      status: 'completed',
+      completedAt: new Date().toISOString(),
+    });
+    return res.json({ interview: updated });
   } catch (err) {
     return handleApiError(res, err);
   }
@@ -902,8 +1008,12 @@ function deepEqual(a, b) {
   return false;
 }
 
-function runProblemTests(problem, code) {
+function runProblemTests(problem, code, { sampleOnly = false } = {}) {
+  const casesToRun = sampleOnly
+    ? problem.testCases.filter((t) => t.isSample !== false)
+    : problem.testCases;
   const results = [];
+  const startNs = process.hrtime.bigint();
   let fn;
   try {
     const sandbox = Object.create(null);
@@ -913,8 +1023,9 @@ function runProblemTests(problem, code) {
       return {
         compileError: `Function "${problem.fnName}" not found. Make sure you define function ${problem.fnName}(...)`,
         passedCount: 0,
-        totalCount: problem.testCases.length,
+        totalCount: casesToRun.length,
         allPassed: false,
+        runtimeMs: 0,
         results: [],
       };
     }
@@ -922,14 +1033,15 @@ function runProblemTests(problem, code) {
     return {
       compileError: err.message,
       passedCount: 0,
-      totalCount: problem.testCases.length,
+      totalCount: casesToRun.length,
       allPassed: false,
+      runtimeMs: 0,
       results: [],
     };
   }
 
   let passedCount = 0;
-  for (const tc of problem.testCases) {
+  for (const tc of casesToRun) {
     try {
       const clonedArgs = JSON.parse(JSON.stringify(tc.args));
       const actual = fn(...clonedArgs);
@@ -937,25 +1049,32 @@ function runProblemTests(problem, code) {
       if (passed) passedCount += 1;
       results.push({
         description: tc.description,
+        isSample: tc.isSample !== false,
         passed,
+        input: tc.args,
         expected: tc.expected,
         actual: actual === undefined ? 'undefined' : actual,
       });
     } catch (err) {
       results.push({
         description: tc.description,
+        isSample: tc.isSample !== false,
         passed: false,
+        input: tc.args,
         expected: tc.expected,
         actual: `Error: ${err.message}`,
       });
     }
   }
 
+  const runtimeMs = Math.max(1, Math.round(Number(process.hrtime.bigint() - startNs) / 1e6));
+
   return {
     compileError: null,
     passedCount,
-    totalCount: problem.testCases.length,
-    allPassed: passedCount === problem.testCases.length,
+    totalCount: casesToRun.length,
+    allPassed: passedCount === casesToRun.length,
+    runtimeMs,
     results,
   };
 }
@@ -981,6 +1100,7 @@ router.post('/practice/run', (req, res) => {
     const problemId = String(req.body?.problemId || '').trim();
     const courseId = req.body?.courseId ? String(req.body.courseId).trim() : null;
     const code = String(req.body?.code || '');
+    const mode = req.body?.mode === 'sample' ? 'sample' : 'submit';
 
     const problem = getProblemById(problemId);
     if (!problem) {
@@ -990,25 +1110,28 @@ router.post('/practice/run', (req, res) => {
       return res.status(400).json({ error: 'Code must be between 1 and 10,000 characters.' });
     }
 
-    const runResult = runProblemTests(problem, code);
-    store.savePracticeSubmission(req.sessionId, {
-      problemId,
-      courseId,
-      code,
-      passedCount: runResult.passedCount,
-      totalCount: runResult.totalCount,
-      allPassed: runResult.allPassed,
-    });
-
-    if (runResult.allPassed) {
-      store.trackEvent(req.userId || req.sessionId, 'practice_problem_solved', {
+    const runResult = runProblemTests(problem, code, { sampleOnly: mode === 'sample' });
+    if (mode === 'submit') {
+      store.savePracticeSubmission(req.sessionId, {
         problemId,
-        level: problem.level,
-        track: problem.track,
+        courseId,
+        code,
+        passedCount: runResult.passedCount,
+        totalCount: runResult.totalCount,
+        allPassed: runResult.allPassed,
       });
+
+      if (runResult.allPassed) {
+        store.trackEvent(req.userId || req.sessionId, 'practice_problem_solved', {
+          problemId,
+          level: problem.level,
+          track: problem.track,
+        });
+      }
     }
 
     return res.json({
+      mode,
       ...runResult,
       submissions: store.listPracticeSubmissions(req.sessionId),
     });
@@ -1019,10 +1142,19 @@ router.post('/practice/run', (req, res) => {
 
 // ---------------- Placement Aptitude & Reasoning Test Environment ----------------
 
+router.get('/aptitude/sets', (_req, res) => {
+  return res.json({
+    sets: APTITUDE_SETS.map(({ questionIds: _ids, ...meta }) => meta),
+    categories: APTITUDE_CATEGORIES,
+    totalBankCount: APTITUDE_QUESTIONS.length,
+  });
+});
+
 router.get('/aptitude/questions', (req, res) => {
   const category = req.query.category ? String(req.query.category) : 'All';
+  const setId = req.query.setId ? String(req.query.setId) : '';
   const count = Math.min(30, Math.max(5, Number(req.query.count) || 15));
-  const rawQuestions = getAptitudeQuestions({ category, count });
+  const rawQuestions = getAptitudeQuestions({ category, count, setId });
 
   // Strip correctIndex and explanation so answers cannot be inspected during an exam
   const questions = rawQuestions.map(({ correctIndex: _c, explanation: _e, ...safe }) => safe);
@@ -1658,7 +1790,13 @@ router.post('/tutor/chat', tutorLimiter, async (req, res) => {
     let isDemo = false;
     let usedModel = config.models.tutor;
 
-    const isSocratic = mode === 'socratic';
+    const modeRulesMap = {
+      socratic: `SOCRATIC MODE STRICT RULE: Do NOT give away the final answer or complete solution directly. Instead, acknowledge the learner's thought, give at most one small hint or analogy, and ask 1-2 guiding questions that lead them to discover the answer themselves.`,
+      debugger: `CODE & LOGIC DEBUGGER MODE: Trace the learner's code or reasoning step-by-step, pinpoint the exact assumption, syntax, or edge-case bug, explain why it fails on a concrete input, and show a clean minimal fix.`,
+      analogy: `ANALOGY-FIRST MODE: Start with a vivid, relatable everyday analogy (like UPI, cricket, railway reservations, or a local shop) to build crystal-clear intuition before introducing technical terms or code.`,
+      standard: `Use simple, clear explanations, practical real-world analogies, and concise code/examples when helpful. End with a short check-in question or suggested next thought when natural.`,
+    };
+    const activeRule = modeRulesMap[mode] || modeRulesMap.standard;
 
     if (!isAnyLlmConfigured()) {
       const demo = buildDemoTutorReply({
@@ -1667,20 +1805,21 @@ router.post('/tutor/chat', tutorLimiter, async (req, res) => {
         lesson: found?.lesson,
         language: langMeta.code,
       });
-      replyText = isSocratic
-        ? `[Socratic Guide] Before I reveal the answer to "${cleanMsg}", let's think it through: what is the first input or constraint you notice in ${course.skill}? Try breaking it into one small step and tell me what you'd test first!`
-        : demo.reply;
+      replyText =
+        mode === 'socratic'
+          ? `[Socratic Guide] Before I reveal the answer to "${cleanMsg}", let's think it through: what is the first input or constraint you notice in ${course.skill}? Try breaking it into one small step and tell me what you'd test first!`
+          : mode === 'debugger'
+            ? `[Debugger Mode] Let's trace "${cleanMsg}" step-by-step: (1) check your input assumptions, (2) test an empty or boundary case, and (3) inspect where actual output diverges from expected in ${course.skill}.`
+            : mode === 'analogy'
+              ? `[Analogy Mode] Think of "${cleanMsg}" in ${course.skill} like a railway reservation counter: requests queue up in order, get validated once, and return a confirmed ticket—no duplicate work!`
+              : demo.reply;
       isDemo = true;
       usedModel = demo.model;
     } else {
-      const socraticRules = isSocratic
-        ? `SOCRATIC MODE STRICT RULE: Do NOT give away the final answer or complete solution directly. Instead, acknowledge the learner's thought, give at most one small hint or analogy, and ask 1-2 guiding questions that lead them to discover the answer themselves.`
-        : `Use simple, clear explanations, practical real-world analogies, and concise code/examples when helpful. End with a short check-in question or suggested next thought when natural.`;
-
       const systemPrompt = `You are SkillSaathi, a friendly, patient personal AI tutor helping a ${course.level} learner master ${course.skill}.
 Learner's goal: ${course.goal}.
 ${found ? `Current lesson: "${found.lesson.title}" (${found.lesson.summary}).` : ''}
-Respond in ${langMeta.name} (${langMeta.nativeName}). ${socraticRules}`;
+Respond in ${langMeta.name} (${langMeta.nativeName}). ${activeRule}`;
 
       const chatMessages = [
         { role: 'system', content: systemPrompt },
@@ -1753,7 +1892,13 @@ router.post('/tutor/stream', tutorLimiter, async (req, res) => {
     let replyText = '';
     let isDemo = false;
 
-    const isSocraticStream = mode === 'socratic';
+    const streamRulesMap = {
+      socratic: `SOCRATIC MODE STRICT RULE: Do NOT give away the final answer directly. Give one small hint and ask 1-2 guiding questions so the learner discovers the answer.`,
+      debugger: `DEBUGGER MODE: Trace the learner's code or logic step-by-step, identify edge-case or syntax bugs, and provide a minimal fix.`,
+      analogy: `ANALOGY-FIRST MODE: Explain first using a vivid everyday analogy before showing technical terms or code.`,
+      standard: `Use simple, clear explanations, practical real-world analogies, and concise code/examples when helpful.`,
+    };
+    const activeStreamRule = streamRulesMap[mode] || streamRulesMap.standard;
 
     if (!isAnyLlmConfigured()) {
       const demo = buildDemoTutorReply({
@@ -1762,20 +1907,21 @@ router.post('/tutor/stream', tutorLimiter, async (req, res) => {
         lesson: found?.lesson,
         language: langMeta.code,
       });
-      replyText = isSocraticStream
-        ? `[Socratic Guide] Let's discover this step by step! Regarding "${cleanMsg}", what do you think happens first in ${course.skill}, and why?`
-        : demo.reply;
+      replyText =
+        mode === 'socratic'
+          ? `[Socratic Guide] Let's discover this step by step! Regarding "${cleanMsg}", what do you think happens first in ${course.skill}, and why?`
+          : mode === 'debugger'
+            ? `[Debugger Mode] Let's isolate "${cleanMsg}" in ${course.skill}: test the smallest failing input and check boundary conditions first.`
+            : mode === 'analogy'
+              ? `[Analogy Mode] Picture "${cleanMsg}" like a UPI payment verification: fast lookup, clear status, and safe retry!`
+              : demo.reply;
       isDemo = true;
       sendEvent('token', { delta: replyText });
     } else {
-      const socraticRules = isSocraticStream
-        ? `SOCRATIC MODE STRICT RULE: Do NOT give away the final answer directly. Give one small hint and ask 1-2 guiding questions so the learner discovers the answer.`
-        : `Use simple, clear explanations, practical real-world analogies, and concise code/examples when helpful.`;
-
       const systemPrompt = `You are SkillSaathi, a friendly, patient personal AI tutor helping a ${course.level} learner master ${course.skill}.
 Learner's goal: ${course.goal}.
 ${found ? `Current lesson: "${found.lesson.title}" (${found.lesson.summary}).` : ''}
-Respond in ${langMeta.name} (${langMeta.nativeName}). ${socraticRules}`;
+Respond in ${langMeta.name} (${langMeta.nativeName}). ${activeStreamRule}`;
 
       const chatMessages = [
         { role: 'system', content: systemPrompt },

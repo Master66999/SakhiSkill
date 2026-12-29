@@ -250,6 +250,9 @@ for (const colSql of [
   `ALTER TABLE users ADD COLUMN daily_goal_minutes INTEGER NOT NULL DEFAULT 20`,
   `ALTER TABLE users ADD COLUMN avatar_color TEXT NOT NULL DEFAULT '#FFD23F'`,
   `ALTER TABLE users ADD COLUMN preferences_json TEXT`,
+  `ALTER TABLE interview_sessions ADD COLUMN duration_minutes INTEGER NOT NULL DEFAULT 30`,
+  `ALTER TABLE interview_sessions ADD COLUMN adaptive INTEGER NOT NULL DEFAULT 1`,
+  `ALTER TABLE interview_sessions ADD COLUMN max_questions INTEGER NOT NULL DEFAULT 8`,
 ]) {
   try {
     db.exec(colSql);
@@ -1281,6 +1284,9 @@ function formatInterviewRow(row) {
     roleTitle: row.role_title,
     difficulty: row.difficulty,
     language: row.language,
+    durationMinutes: Number(row.duration_minutes || 30),
+    adaptive: row.adaptive === undefined ? true : Boolean(row.adaptive),
+    maxQuestions: Number(row.max_questions || 8),
     questions: JSON.parse(row.questions_json || '[]'),
     turns: JSON.parse(row.turns_json || '[]'),
     overallScore: row.overall_score,
@@ -1291,19 +1297,25 @@ function formatInterviewRow(row) {
   };
 }
 
-export function createInterviewSession(sessionId, { roleTitle, difficulty, language, questions }) {
+export function createInterviewSession(
+  sessionId,
+  { roleTitle, difficulty, language, questions, durationMinutes = 30, adaptive = true, maxQuestions = 8 }
+) {
   const id = uid('intv');
   const createdAt = new Date().toISOString();
   db.prepare(
     `INSERT INTO interview_sessions
-      (id, session_id, role_title, difficulty, language, questions_json, turns_json, status, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'in_progress', ?)`
+      (id, session_id, role_title, difficulty, language, duration_minutes, adaptive, max_questions, questions_json, turns_json, status, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'in_progress', ?)`
   ).run(
     id,
     sessionId,
     roleTitle,
     difficulty,
     language,
+    Math.min(30, Math.max(5, Number(durationMinutes) || 30)),
+    adaptive ? 1 : 0,
+    Math.min(12, Math.max(1, Number(maxQuestions) || 8)),
     JSON.stringify(questions || []),
     JSON.stringify([]),
     createdAt
@@ -1328,21 +1340,45 @@ export function listInterviewSessions(sessionId) {
 export function updateInterviewSession(
   sessionId,
   interviewId,
-  { turns, overallScore = null, verdict = null, status = 'in_progress', completedAt = null }
+  {
+    questions = null,
+    turns,
+    overallScore = null,
+    verdict = null,
+    status = 'in_progress',
+    completedAt = null,
+  }
 ) {
-  db.prepare(
-    `UPDATE interview_sessions
-     SET turns_json = ?, overall_score = ?, verdict = ?, status = ?, completed_at = ?
-     WHERE id = ? AND session_id = ?`
-  ).run(
-    JSON.stringify(turns || []),
-    overallScore,
-    verdict,
-    status,
-    completedAt,
-    interviewId,
-    sessionId
-  );
+  if (questions) {
+    db.prepare(
+      `UPDATE interview_sessions
+       SET questions_json = ?, turns_json = ?, overall_score = ?, verdict = ?, status = ?, completed_at = ?
+       WHERE id = ? AND session_id = ?`
+    ).run(
+      JSON.stringify(questions),
+      JSON.stringify(turns || []),
+      overallScore,
+      verdict,
+      status,
+      completedAt,
+      interviewId,
+      sessionId
+    );
+  } else {
+    db.prepare(
+      `UPDATE interview_sessions
+       SET turns_json = ?, overall_score = ?, verdict = ?, status = ?, completed_at = ?
+       WHERE id = ? AND session_id = ?`
+    ).run(
+      JSON.stringify(turns || []),
+      overallScore,
+      verdict,
+      status,
+      completedAt,
+      interviewId,
+      sessionId
+    );
+  }
   return getInterviewSession(sessionId, interviewId);
 }
 

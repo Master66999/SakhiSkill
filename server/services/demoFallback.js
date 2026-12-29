@@ -259,3 +259,32 @@ export function buildDemoInterviewEvaluation({ question, answerText }) {
     sampleAnswer: `In a ${question.focusArea || 'production'} scenario, I start by clarifying constraints and failure modes, pick the simplest reliable design, and validate it with metrics and automated tests.`,
   };
 }
+
+export function buildDemoAdaptiveFollowUp({ roleTitle, answerText, score, turnNumber }) {
+  const lower = String(answerText || '').toLowerCase();
+  const matchedKeyword = ['cache', 'redis', 'database', 'sql', 'rate', 'api', 'react', 'python', 'scale', 'test'].find(
+    (kw) => lower.includes(kw)
+  );
+
+  if (matchedKeyword) {
+    return {
+      question:
+        score >= 8
+          ? `You mentioned "${matchedKeyword}" — how would that behave under a 10x traffic spike or partial node failure in ${roleTitle}?`
+          : `You brought up "${matchedKeyword}" — can you walk me through a concrete failure case and how you'd debug it in ${roleTitle}?`,
+      focusArea: `Deep-Dive: ${matchedKeyword.toUpperCase()}`,
+      expectedKeyPoints: ['Failure mode', 'Trade-offs', 'Monitoring & recovery'],
+      adaptiveReason: `Follow-up generated from your mention of "${matchedKeyword}" (score ${score}/10).`,
+    };
+  }
+
+  return {
+    question:
+      score >= 8
+        ? `Strong answer! Taking ${roleTitle} one level deeper (Round ${turnNumber + 1}): what bottleneck would appear first at 100x scale and how would you redesign it?`
+        : `Let's dig a bit deeper (Round ${turnNumber + 1}): could you give a concrete step-by-step example for ${roleTitle} and how you'd test edge cases?`,
+    focusArea: score >= 8 ? 'Scalability & Trade-offs' : 'Concrete Execution',
+    expectedKeyPoints: ['Constraints', 'Concrete example', 'Edge cases'],
+    adaptiveReason: `Adapted to your Round ${turnNumber} score (${score}/10).`,
+  };
+}

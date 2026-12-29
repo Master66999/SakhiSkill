@@ -3,10 +3,17 @@ import { Mic, Square, Send, Volume2, VolumeX, Loader2, Camera } from 'lucide-rea
 import { api, createAudioFromBase64 } from '../api/client.js';
 
 const QUICK_PROMPTS = [
-  'Explain this in simple everyday words',
-  'Give me a real-world example',
-  'What mistake do beginners make here?',
-  'Quiz me with one quick question',
+  'Explain this with 3 real-world examples',
+  'Debug my understanding step-by-step',
+  'Give me a mini practice challenge',
+  'Summarize key takeaways in 4 bullets',
+];
+
+const TUTOR_MODES = [
+  { id: 'standard', label: 'Standard' },
+  { id: 'socratic', label: 'Socratic' },
+  { id: 'debugger', label: 'Debugger' },
+  { id: 'analogy', label: 'Analogy' },
 ];
 
 export default function TutorView({
@@ -23,7 +30,7 @@ export default function TutorView({
   const [micState, setMicState] = useState('idle'); // idle | listening | processing | speaking
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [autoSpeak, setAutoSpeak] = useState(false);
-  const [socraticMode, setSocraticMode] = useState(false);
+  const [tutorMode, setTutorMode] = useState('standard');
   const [playingId, setPlayingId] = useState(null);
   const [notice, setNotice] = useState('');
   const [streamingText, setStreamingText] = useState('');
@@ -106,7 +113,7 @@ export default function TutorView({
           lessonId: currentLesson?.id || null,
           message: clean,
           language,
-          mode: socraticMode ? 'socratic' : 'standard',
+          mode: tutorMode,
         },
         {
           onToken: (delta) => setStreamingText((prev) => prev + delta),
@@ -268,17 +275,20 @@ export default function TutorView({
             <span className="inline-block bg-sky text-ink border-3 border-ink rounded-full px-3 py-0.5 text-xs font-extrabold">
               {course.skill} • {course.level}
             </span>
-            <button
-              type="button"
-              onClick={() => setSocraticMode((v) => !v)}
-              aria-pressed={socraticMode}
-              className={`px-3 py-0.5 rounded-full border-2 border-ink text-xs font-extrabold cursor-pointer transition-colors ${
-                socraticMode ? 'bg-yellow text-ink' : 'bg-white text-muted hover:text-ink'
-              }`}
-              title="Socratic Mode guides you with questions instead of giving away direct answers"
-            >
-              {socraticMode ? 'Socratic Mode: ON' : 'Socratic Mode: OFF'}
-            </button>
+            <div className="inline-flex flex-wrap gap-1 bg-sky/25 p-1 rounded-full border-2 border-ink">
+              {TUTOR_MODES.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setTutorMode(m.id)}
+                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-extrabold cursor-pointer transition-colors ${
+                    tutorMode === m.id ? 'bg-yellow text-ink border border-ink' : 'text-muted hover:text-ink'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-ink">
             {currentLesson ? currentLesson.title : 'Voice AI Tutor'}

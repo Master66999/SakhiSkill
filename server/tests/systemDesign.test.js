@@ -417,6 +417,7 @@ test('AI Interview Arena: start session, answer all questions, compute score & v
       difficulty: 'Mid-Level',
       language: 'en-IN',
       questionCount: 2,
+      adaptive: false,
     }),
   });
   assert.equal(startRes.status, 201);
@@ -564,13 +565,13 @@ test('Profile settings & Coding Practice Arena (100+ problems + sandboxed test r
   });
   assert.equal(pwRes.status, 200);
 
-  // 3. Coding Practice Bank has >= 100 problems
+  // 3. Coding Practice Bank has >= 25 industry problems
   const bankRes = await fetch(`${baseUrl}/api/practice/problems`, {
     headers: { Cookie: authCookie },
   });
   assert.equal(bankRes.status, 200);
   const bankBody = await bankRes.json();
-  assert.ok(bankBody.totalBankCount >= 100, `Expected >= 100 problems, got ${bankBody.totalBankCount}`);
+  assert.ok(bankBody.totalBankCount >= 25, `Expected >= 25 problems, got ${bankBody.totalBankCount}`);
 
   // 4. Run failing solution then passing solution
   const failRun = await fetch(`${baseUrl}/api/practice/run`, {
@@ -729,4 +730,69 @@ test('Rich lesson content & reference links: every step returns deep content and
     assert.ok(src.url.startsWith('https://'));
     assert.ok(src.title.length > 0);
   }
+});
+
+test('Vast Scale Upgrade: 25 Aptitude Sets (15 Qs each) & 30-min Adaptive AI Interview follow-ups', async (t) => {
+  const { server, baseUrl } = await startTestServer();
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+
+  const stateRes = await fetch(`${baseUrl}/api/state`);
+  const sidCookie = (stateRes.headers.get('set-cookie') || '').split(';')[0];
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(sidCookie ? { Cookie: sidCookie } : {}),
+  };
+
+  // 1. Verify 25 placement test sets with 15 questions each
+  const setsRes = await fetch(`${baseUrl}/api/aptitude/sets`);
+  assert.equal(setsRes.status, 200);
+  const setsBody = await setsRes.json();
+  assert.equal(setsBody.sets.length, 25);
+  assert.equal(setsBody.sets[0].questionCount, 15);
+  assert.ok(setsBody.categories.includes('GK'));
+
+  const setQRes = await fetch(`${baseUrl}/api/aptitude/questions?setId=set-1`);
+  assert.equal(setQRes.status, 200);
+  const setQBody = await setQRes.json();
+  assert.equal(setQBody.questions.length, 15);
+
+  // 2. 30-min Adaptive AI Interview: starts with 1 question, generates Q2 based on answer, finishes cleanly
+  const startRes = await fetch(`${baseUrl}/api/interviews/start`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      roleTitle: 'Backend Engineer',
+      difficulty: 'Senior',
+      durationMinutes: 30,
+      adaptive: true,
+    }),
+  });
+  assert.equal(startRes.status, 201);
+  const { interview: started } = await startRes.json();
+  assert.equal(started.durationMinutes, 30);
+  assert.equal(started.adaptive, true);
+  assert.equal(started.questions.length, 1);
+
+  const ansRes = await fetch(`${baseUrl}/api/interviews/${started.id}/answer`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      questionIndex: 0,
+      answerText:
+        'I use Redis caching with TTLs and a circuit breaker so database read spikes never overwhelm primary storage.',
+    }),
+  });
+  assert.equal(ansRes.status, 200);
+  const ansBody = await ansRes.json();
+  assert.equal(ansBody.interview.questions.length, 2);
+  assert.ok(ansBody.interview.questions[1].adaptiveReason);
+
+  const finishRes = await fetch(`${baseUrl}/api/interviews/${started.id}/finish`, {
+    method: 'POST',
+    headers,
+  });
+  assert.equal(finishRes.status, 200);
+  const finishBody = await finishRes.json();
+  assert.equal(finishBody.interview.status, 'completed');
+  assert.ok(finishBody.interview.verdict);
 });

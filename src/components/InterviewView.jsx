@@ -6,6 +6,7 @@ import {
   Camera,
   CameraOff,
   CheckCircle2,
+  Clock,
   Loader2,
   Mic,
   MicOff,
@@ -35,7 +36,8 @@ export default function InterviewView({ language, sarvamConfigured }) {
   const [currentIdx, setCurrentIdx] = useState(0);
   const [roleTitle, setRoleTitle] = useState('System Design');
   const [difficulty, setDifficulty] = useState('Mid-Level');
-  const [questionCount, setQuestionCount] = useState(3);
+  const [durationMinutes, setDurationMinutes] = useState(30);
+  const [secondsLeft, setSecondsLeft] = useState(30 * 60);
   const [answerText, setAnswerText] = useState('');
   const [starting, setStarting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -53,6 +55,7 @@ export default function InterviewView({ language, sarvamConfigured }) {
   const videoElRef = useRef(null);
   const audioCtxRef = useRef(null);
   const levelRafRef = useRef(null);
+  const interviewTimerRef = useRef(null);
   const mediaRecorderRef = useRef(null);
   const chunksRef = useRef([]);
   const audioRef = useRef(null);
@@ -164,6 +167,7 @@ export default function InterviewView({ language, sarvamConfigured }) {
       .then((res) => setInterviews(res.interviews || []))
       .catch(() => {});
     return () => {
+      clearInterval(interviewTimerRef.current);
       if (mediaRecorderRef.current?.state === 'recording') {
         mediaRecorderRef.current.stop();
       }
@@ -171,6 +175,35 @@ export default function InterviewView({ language, sarvamConfigured }) {
       stopMediaStream();
     };
   }, []);
+
+  function startInterviewCountdown(mins) {
+    clearInterval(interviewTimerRef.current);
+    setSecondsLeft(mins * 60);
+    interviewTimerRef.current = setInterval(() => {
+      setSecondsLeft((prev) => {
+        if (prev <= 1) {
+          clearInterval(interviewTimerRef.current);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+  }
+
+  async function handleFinishEarly() {
+    if (!activeInterview) return;
+    clearInterval(interviewTimerRef.current);
+    try {
+      const res = await api.finishInterview(activeInterview.id);
+      setActiveInterview(res.interview);
+      setInterviews((prev) =>
+        prev.map((item) => (item.id === res.interview.id ? res.interview : item))
+      );
+      stopMediaStream();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
 
   async function handleStart(e) {
     e?.preventDefault();
@@ -185,11 +218,13 @@ export default function InterviewView({ language, sarvamConfigured }) {
         roleTitle: roleTitle.trim(),
         difficulty,
         language,
-        questionCount,
+        durationMinutes,
+        adaptive: true,
       });
       setActiveInterview(res.interview);
       setCurrentIdx(0);
       setAnswerText('');
+      startInterviewCountdown(res.interview.durationMinutes || durationMinutes);
       setInterviews((prev) => [res.interview, ...prev]);
     } catch (err) {
       setError(err.message);
@@ -214,6 +249,7 @@ export default function InterviewView({ language, sarvamConfigured }) {
       );
       setAnswerText('');
       if (res.interview.status === 'completed') {
+        clearInterval(interviewTimerRef.current);
         stopMediaStream();
       }
     } catch (err) {
@@ -309,16 +345,35 @@ export default function InterviewView({ language, sarvamConfigured }) {
             </span>
             <h1 className="text-2xl sm:text-3xl font-extrabold mt-2">AI Mock Interview Room</h1>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              stopMediaStream();
-              setActiveInterview(null);
-            }}
-            className="tactile-btn bg-surface text-ink px-4 py-2 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" /> Exit / Past Interviews
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {!isCompleted && (
+              <div className="px-3.5 py-2 rounded-xl border-2 border-ink bg-yellow text-ink font-mono text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5">
+                <Clock className="w-4 h-4" />
+                {String(Math.floor(secondsLeft / 60)).padStart(2, '0')}:
+                {String(secondsLeft % 60).padStart(2, '0')}
+              </div>
+            )}
+            {!isCompleted && turns.length > 0 && (
+              <button
+                type="button"
+                onClick={handleFinishEarly}
+                className="tactile-btn bg-green text-ink px-4 py-2 text-xs font-extrabold cursor-pointer"
+              >
+                Finish &amp; Get Verdict
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                clearInterval(interviewTimerRef.current);
+                stopMediaStream();
+                setActiveInterview(null);
+              }}
+              className="tactile-btn bg-surface text-ink px-4 py-2 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" /> Exit
+            </button>
+          </div>
         </div>
 
         {error && (
@@ -423,6 +478,11 @@ export default function InterviewView({ language, sarvamConfigured }) {
                         {speaking ? 'Stop' : 'Listen'}
                       </button>
                     </div>
+                    {currentQuestion.adaptiveReason && (
+                      <p className="text-[11px] font-extrabold text-violet">
+                        Adaptive Follow-Up: {currentQuestion.adaptiveReason}
+                      </p>
+                    )}
                     <h2 className="text-xl sm:text-2xl font-extrabold leading-snug">
                       {currentQuestion.question}
                     </h2>
@@ -674,19 +734,19 @@ export default function InterviewView({ language, sarvamConfigured }) {
 
             <div className="space-y-1.5">
               <label className="block text-xs font-extrabold uppercase text-muted">
-                Questions
+                Session Duration (Adaptive Follow-Ups)
               </label>
-              <div className="grid grid-cols-2 gap-2">
-                {[3, 5].map((cnt) => (
+              <div className="grid grid-cols-3 gap-2">
+                {[10, 20, 30].map((mins) => (
                   <button
-                    key={cnt}
+                    key={mins}
                     type="button"
-                    onClick={() => setQuestionCount(cnt)}
+                    onClick={() => setDurationMinutes(mins)}
                     className={`py-2 rounded-xl border-2 border-ink text-xs font-extrabold cursor-pointer ${
-                      questionCount === cnt ? 'bg-sky' : 'bg-white'
+                      durationMinutes === mins ? 'bg-sky' : 'bg-white'
                     }`}
                   >
-                    {cnt} Questions
+                    {mins} min
                   </button>
                 ))}
               </div>

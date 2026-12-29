@@ -17,6 +17,7 @@ const CATEGORIES = [
   'Quantitative',
   'Logical',
   'Verbal',
+  'GK',
   'Data Interpretation',
   'Pseudo Code',
 ];
@@ -30,7 +31,9 @@ function formatTimer(seconds) {
 
 export default function AptitudeView() {
   const [history, setHistory] = useState([]);
-  const [totalBankCount, setTotalBankCount] = useState(59);
+  const [sets, setSets] = useState([]);
+  const [selectedSetId, setSelectedSetId] = useState('set-1');
+  const [totalBankCount, setTotalBankCount] = useState(95);
   const [category, setCategory] = useState('All');
   const [questionCount, setQuestionCount] = useState(15);
   const [mode, setMode] = useState('mock'); // mock | practice
@@ -58,21 +61,33 @@ export default function AptitudeView() {
   secondsLeftRef.current = secondsLeft;
 
   useEffect(() => {
-    api
-      .getAptitudeHistory()
-      .then((res) => {
+    Promise.all([
+      api.getAptitudeHistory().then((res) => {
         setHistory(res.attempts || []);
         if (res.totalBankCount) setTotalBankCount(res.totalBankCount);
-      })
-      .catch(() => {});
+      }),
+      api.getAptitudeSets().then((res) => {
+        setSets(res.sets || []);
+        if (res.sets?.[0]?.id) setSelectedSetId(res.sets[0].id);
+      }),
+    ]).catch(() => {});
     return () => clearInterval(timerRef.current);
   }, []);
 
-  async function handleStartTest(selectedMode = mode, selectedCat = category, selectedCount = questionCount) {
+  async function handleStartTest(
+    selectedMode = mode,
+    selectedCat = category,
+    selectedCount = questionCount,
+    setId = ''
+  ) {
     setLoading(true);
     setError('');
     try {
-      const res = await api.getAptitudeQuestions({ category: selectedCat, count: selectedCount });
+      const res = await api.getAptitudeQuestions({
+        category: selectedCat,
+        count: selectedCount,
+        setId: selectedMode === 'mock' ? setId || selectedSetId : '',
+      });
       const qs = res.questions || [];
       if (qs.length === 0) {
         setError('No questions found for this selection.');
@@ -451,8 +466,8 @@ export default function AptitudeView() {
                 mode === 'mock' ? 'bg-yellow shadow-[0_3px_0_#17123A]' : 'bg-white'
               }`}
             >
-              <p className="font-extrabold text-sm">Full Placement Mock</p>
-              <p className="text-xs text-muted font-bold mt-0.5">Mixed sections • Timed</p>
+              <p className="font-extrabold text-sm">25 Industry Test Sets</p>
+              <p className="text-xs text-muted font-bold mt-0.5">15 Qs • Maths, GK, English, Logic</p>
             </button>
 
             <button
@@ -463,9 +478,34 @@ export default function AptitudeView() {
               }`}
             >
               <p className="font-extrabold text-sm">Section-Wise Drill</p>
-              <p className="text-xs text-muted font-bold mt-0.5">Focus on 1 category</p>
+              <p className="text-xs text-muted font-bold mt-0.5">Maths, GK, English, Logic</p>
             </button>
           </div>
+
+          {mode === 'mock' && sets.length > 0 && (
+            <div className="space-y-2">
+              <label className="block text-xs font-extrabold uppercase text-muted">
+                Select Placement Test Set ({sets.length} Sets Available • 15 Questions Each)
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[210px] overflow-y-auto pr-1">
+                {sets.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => setSelectedSetId(s.id)}
+                    className={`rounded-xl border-2 border-ink px-3 py-2 text-left text-xs font-extrabold cursor-pointer ${
+                      selectedSetId === s.id ? 'bg-yellow' : 'bg-sky/20 hover:bg-sky/40'
+                    }`}
+                  >
+                    <p className="truncate">{s.title}</p>
+                    <p className="text-[10px] text-muted font-bold">
+                      {s.questionCount} Qs • {s.durationMinutes} min
+                    </p>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {mode === 'practice' && (
             <div className="space-y-1.5">
