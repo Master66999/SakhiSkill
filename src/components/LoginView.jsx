@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
   Eye,
   EyeOff,
@@ -22,8 +23,14 @@ const SCRIPT_BUBBLES = [
   { label: 'শেখো', bg: 'bg-surface', tilt: '-rotate-2' },
 ];
 
-export default function LoginView({ languages = [], defaultLanguage = 'en-IN', onAuthenticated }) {
-  const [mode, setMode] = useState('login'); // 'login' | 'register'
+export default function LoginView({
+  languages = [],
+  defaultLanguage = 'en-IN',
+  initialMode = 'login',
+  onBack,
+  onAuthenticated,
+}) {
+  const [mode, setMode] = useState(initialMode); // 'login' | 'register'
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -91,6 +98,15 @@ export default function LoginView({ languages = [], defaultLanguage = 'en-IN', o
           </div>
 
           <div className="space-y-3">
+            {onBack && (
+              <button
+                type="button"
+                onClick={onBack}
+                className="inline-flex items-center gap-1.5 text-xs font-extrabold text-yellow hover:underline cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" /> Back to Landing Page
+              </button>
+            )}
             <p className="text-yellow font-extrabold text-xl tracking-tight">SkillSaathi</p>
             <h1 className="text-4xl sm:text-5xl font-extrabold leading-[1.08] tracking-tight">
               Bolo. Seekho.

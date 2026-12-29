@@ -3,6 +3,7 @@ import { AlertCircle, Loader2 } from 'lucide-react';
 import { api } from './api/client.js';
 import { ensureScriptFont } from './utils/fonts.js';
 import TopNav from './components/TopNav.jsx';
+import LandingView from './components/LandingView.jsx';
 import LoginView from './components/LoginView.jsx';
 import DashboardView from './components/DashboardView.jsx';
 import AccountModal from './components/AccountModal.jsx';
@@ -19,6 +20,8 @@ import QuizArenaView from './components/QuizArenaView.jsx';
 export default function App() {
   const [user, setUser] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
+  const [showAuth, setShowAuth] = useState(false);
+  const [authInitialMode, setAuthInitialMode] = useState('login');
   const [healthInfo, setHealthInfo] = useState({ languages: [] });
   const [state, setState] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -203,10 +206,22 @@ export default function App() {
   }
 
   if (!user && !loadError) {
+    if (!showAuth) {
+      return (
+        <LandingView
+          onGetStarted={(mode = 'register') => {
+            setAuthInitialMode(mode);
+            setShowAuth(true);
+          }}
+        />
+      );
+    }
     return (
       <LoginView
         languages={healthInfo.languages || []}
         defaultLanguage={language}
+        initialMode={authInitialMode}
+        onBack={() => setShowAuth(false)}
         onAuthenticated={handleAuthenticated}
       />
     );
